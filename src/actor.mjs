@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ATTACKS } from './match-rules.mjs';
+import { makeWearer } from './accessories.mjs';
 
 const smooth = THREE.MathUtils.smoothstep;
 export const ACTOR_HEIGHT = 1.95;
@@ -74,7 +76,7 @@ function poseActor(model, name, bounds, height, scale) {
   root.rotation.y = -0.13;
   let phase = 0, blend = 0, air = 0, clock = 0, bank = 0;
   return {
-    root, body, grip, leftPalm, height,
+    root, body, grip, leftPalm, height, outfit: makeWearer(body),
     tick(player, floor, heading, travel, dt, equipped, attack) {
       root.position.set(player.x, floor, player.z);
       const delta = Math.atan2(Math.sin(heading - root.rotation.y), Math.cos(heading - root.rotation.y));
@@ -103,6 +105,19 @@ function poseActor(model, name, bounds, height, scale) {
         pitch = -0.78 + 0.51 * wind + 0.65 * strike;
         twist = -0.44 * wind + 0.52 * strike;
         guard = 0.35 + 0.65 * wind;
+      } else if (kind === 'shovel') {
+        handX = -0.04 + 0.15 * strike; handY = 0.06 - 0.16 * wind + 0.28 * strike;
+        handZ = 0.09 - 0.07 * wind + 0.23 * strike;
+        yaw = -0.21 - 0.55 * wind + 0.59 * strike;
+        pitch = -0.24 + 0.78 * wind - 0.91 * strike;
+        twist = -0.31 * wind + 0.38 * strike; guard = 0.72;
+      } else if (kind === 'crossbow') {
+        const loaded = grip.getObjectByName('Loaded bolt');
+        if (loaded) loaded.visible = t < ATTACKS.crossbow.release || t > 0.9;
+        handX = 0.08; handY = 0.14 + 0.055 * wind;
+        handZ = 0.16 + 0.055 * wind - 0.09 * strike;
+        pitch = -0.05 - 0.18 * strike; twist = -0.09;
+        guard = 0.9;
       } else if (kind === 'stone') {
         // Bring the stone up by the ear, then lead with the throwing shoulder.
         handX = -0.015 - 0.02 * wind + 0.12 * strike;
@@ -117,7 +132,7 @@ function poseActor(model, name, bounds, height, scale) {
         twist = -0.19 * wind + 0.32 * strike;
         guard = 0.8 * wind + strike;
       }
-      if (attack?.airborne && kind !== 'stone') {
+      if (attack?.airborne && kind !== 'stone' && kind !== 'crossbow') {
         // Reach down over the leading knee; the shaft follows the wrist through the cut.
         handY += 0.105 * wind - 0.140 * strike;
         handZ += 0.065 * strike;
@@ -129,6 +144,9 @@ function poseActor(model, name, bounds, height, scale) {
       const readyY = 0.032 + 0.005 * breathing;
       let rx = handX, ry = readyY + handY, rz = 0.023 + handZ;
       let lx = 0, ly = readyY + 0.085 * guard, lz = 0.023 + 0.105 * guard;
+      if (kind === 'crossbow' || kind === 'shovel') {
+        lx = -0.20; ly = ry + 0.02; lz = rz + 0.13;
+      }
       if (attack?.left) {
         lx = -rx; ly = ry; lz = rz;
         rx = 0; ry = readyY + 0.085 * guard; rz = 0.023 + 0.105 * guard;

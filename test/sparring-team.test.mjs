@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { RingBout } from '../src/ring-bout.mjs';
+import { isWeapon } from '../src/inventory.mjs';
+import { CAMPAIGN } from '../src/campaign.mjs';
 import { makeRingSession } from '../src/ring-session.mjs';
+import { makePracticeSession } from '../src/practice-session.mjs';
 import { HEAVY_COOLDOWN, HEAVY_MISS_RECOVERY, STEP } from '../src/ring-physics.mjs';
-import { RING_DECK, RING_X, RING_Z, seededRandom } from '../src/world.mjs';
-import { setupMenu, soloURL } from '../src/menu.mjs';
+import { GROUND, RING_DECK, RING_X, RING_Z, TARGET, seededRandom } from '../src/world.mjs';
 
 const idle = { x: 0, z: 0, commands: [] };
 function fight(count, live = false) {
@@ -31,34 +33,9 @@ function step(bout, commands = []) {
   bout.advance({ ...idle, commands }, STEP);
 }
 
-test('the menu selection starts the chosen number of opponents on file and hosted URLs', t => {
-  const prior = globalThis.document;
-  t.after(() => { if (prior) globalThis.document = prior; else delete globalThis.document; });
-  for (const href of ['file:///game/index.html', 'https://chunfield.github.io/ys-survivor/']) {
-    const nodes = new Map();
-    const getElementById = id => {
-      if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), { value: '1' }));
-      return nodes.get(id);
-    };
-    globalThis.document = { getElementById };
-    setupMenu(href);
-    const count = getElementById('sparring-count');
-    for (const n of ['5', '3', '1']) {
-      count.value = n;
-      count.dispatchEvent(new Event('change'));
-      const url = new URL(getElementById('choose-solo').href);
-      assert.equal(url.pathname, new URL(href).pathname);
-      assert.equal(url.searchParams.get('mode'), 'solo');
-      assert.equal(new RingBout(Math.random, url.searchParams.get('bots')).bots.length, Number(n));
-    }
-  }
-});
-
 test('one through five opponents spawn separately and only the last elimination wins', () => {
-  const entry = 'https://chunfield.github.io/ys-survivor/';
   for (let count = 1; count <= 5; count++) {
-    const url = soloURL(entry, count);
-    const b = fight(url.searchParams.get('bots'));
+    const b = fight(count);
     assert.equal(b.bots.length, count);
     const fighters = [b.you, ...b.bots];
     assert.equal(new Set(fighters.map(f => f.group)).size, count + 1);
@@ -128,7 +105,8 @@ test('any companion can be hit by a push or a stone; hitting avoids miss recover
     move(b.bot, RING_X - 7, RING_DECK.y, RING_Z + 1);
     const pos = you.player, reach = kind === 'heavy' ? 1.0 : 3.8;
     move(target, pos.x + Math.sin(you.heading) * reach, RING_DECK.y, pos.z + Math.cos(you.heading) * reach);
-    step(b, kind === 'heavy' ? ['heavy'] : ['stone','attack']);
+    if (kind === 'stone') you.inventory.take('stone');
+    step(b, kind === 'heavy' ? ['heavy'] : ['attack']);
     let hit = false;
     for (let i = 0; i < 135; i++) {
       step(b);
@@ -137,8 +115,9 @@ test('any companion can be hit by a push or a stone; hitting avoids miss recover
     }
     assert.ok(hit, kind);
     assert.equal(b.hits.filter(h => h.kind === kind && !h.onPlayer).length, 1);
+    target.inventory.take('stone');
     b.throwStone(target);
-    const mask = b.rocks.at(-1).body.collisionFilterMask;
+    const mask = b.projectiles.at(-1).body.collisionFilterMask;
     assert.ok(mask & you.group);
     assert.ok(b.bots.every(bot => !(mask & bot.group)));
   }
@@ -179,19 +158,25 @@ test('a mounted YS can ram a later opponent after the first has been eliminated'
   assert.equal(b.hits.filter(h => h.kind === 'ram').length, 1);
 });
 
-test('the five-opponent play session creates separate dolls, labels and map markers and resets the rematch', t => {
+function hudFixture(t) {
   class Control extends EventTarget {
     children = [];
     hidden = true;
+    open = false;
     style = { setProperty() {} };
-    classList = { toggle() {} };
+    classes = new Map();
+    attributes = new Map();
+    classList = { toggle: (name, value) => this.classes.set(name, value) };
     querySelector() { return this.label ??= new Control(); }
     querySelectorAll() { return []; }
-    setAttribute() {}
+    setAttribute(name, value) { this.attributes.set(name, value); }
     removeAttribute() {}
     cloneNode() { return new Control(); }
     append(child) { this.children.push(child); }
-    focus() {}
+    focus() { document.activeElement = this; }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.dispatchEvent(new Event('close')); }
+    click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   }
   const nodes = new Map(), prior = globalThis.document;
   const get = id => {
@@ -200,16 +185,86 @@ test('the five-opponent play session creates separate dolls, labels and map mark
   };
   globalThis.document = { getElementById: get };
   t.after(() => { if (prior) globalThis.document = prior; else delete globalThis.document; });
-  const body = new THREE.Group(), source = new THREE.Group();
+  const hud = get('hud');
+  const slots = ['slot1', 'slot2', 'slot3'].map(command => Object.assign(get(command), { dataset: { command } }));
+  hud.querySelectorAll = selector => selector === '.slot' ? slots : [];
+  hud.querySelector = selector => get(selector.slice(1));
+  return { get, hud };
+}
+
+function sessionFixture(t, options) {
+  const { get, hud } = hudFixture(t);
+  const scene = new THREE.Scene(), body = new THREE.Group(), source = new THREE.Group();
   source.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial()));
   body.add(source);
-  const scene = new THREE.Scene(), hud = get('hud');
-  const session = makeRingSession({ scene, actor: { body, height: 1.8 }, hud, botCount: 5, calm: true, resetInput() {} });
+  const session = makeRingSession({ scene, actor: { body, height: 1.8 }, hud, calm: true, resetInput() {}, ...options });
   const camera = new THREE.OrthographicCamera(-15, 15, 12, -12, 0.1, 100);
   const aim = new THREE.Vector3();
   assert.ok(session.frameCamera(aim, 1.5) >= 10.6);
   camera.position.copy(aim).add(new THREE.Vector3(0, 12, 15)); camera.lookAt(aim);
   session.update(STEP, camera, 900, 600);
+  return { get, scene, hud, session, camera };
+}
+
+test('E at the practice dummy opens a paused, repeatable roster editor and otherwise still picks up weapons', t => {
+  const { get, hud } = hudFixture(t), scene = new THREE.Scene();
+  function createActor() {
+    const root = new THREE.Group(), body = new THREE.Group(), grip = new THREE.Group(), leftPalm = new THREE.Group();
+    body.add(new THREE.Group()); root.add(body, grip, leftPalm);
+    return { root, body, grip, leftPalm, height: 1.8, outfit: { wear() {} }, tick(p) { root.position.set(p.x, p.y, p.z); } };
+  }
+  const camera = new THREE.OrthographicCamera(-10, 10, 8, -8, 0.1, 50);
+  camera.position.set(0, 8, 10); camera.lookAt(0, 0, 0);
+  const session = makePracticeSession({ scene, actor: createActor(), createActor, hud, botCount: 5, resetInput() {}, resetTime() {} });
+  const draw = () => session.update(0, camera, 800, 600);
+  const interact = () => session.step({ ...idle, commands: ['pickup'] }, 0);
+  const plus = get('sparring-plus'), minus = get('sparring-minus'), apply = get('sparring-apply');
+  const stop = get('sparring-stop'), pickup = get('pickup'), number = get('sparring-number');
+  assert.equal(session.peers.length, 0);
+  interact(); draw();
+  assert.equal(session.items.find(item => item.kind === 'branch').state, 'held');
+  assert.equal(session.paused, false);
+  Object.assign(session.player, { x: -1.1, y: GROUND, z: TARGET.z + 0.8 });
+  session.step({ ...idle, z: 1 }, 0); draw();
+  assert.equal(pickup.querySelector('.label').textContent, '武器栏已满');
+  interact(); assert.equal(session.blocked, false);
+  session.step({ ...idle, x: 1, z: -1 }, 0); draw();
+  assert.equal(pickup.querySelector('.label').textContent, '添加陪练');
+  assert.equal(pickup.disabled, false);
+  session.player.y += 1; interact();
+  assert.equal(session.blocked, false);
+  session.player.y = GROUND;
+  session.step({ ...idle, commands: ['pickup', 'discard'] }, STEP);
+  assert.ok(session.blocked && session.paused && minus.disabled && stop.disabled);
+  const before = { ...session.player };
+  session.step({ x: 1, z: 1, commands: ['jump', 'discard'] }, 1);
+  assert.deepEqual(session.player, before);
+  assert.equal(session.items.find(item => item.kind === 'branch').state, 'held');
+  for (let i = 0; i < 6; i++) plus.click();
+  assert.ok(plus.disabled); assert.equal(number.textContent, '5 名');
+  minus.click();
+  assert.equal(session.peers.length, 0);
+  apply.click(); draw();
+  assert.ok(!session.paused && document.activeElement === get('game'));
+  assert.equal(session.peers.length, 4);
+  assert.equal(pickup.querySelector('.label').textContent, '调整陪练');
+  const first = session.peers[0], peerBefore = { ...first };
+  interact(); minus.click(); session.step(idle, 2);
+  assert.deepEqual(first, peerBefore);
+  get('sparring-back').click(); interact();
+  assert.equal(number.textContent, '4 名');
+  plus.click(); apply.click();
+  assert.equal(session.peers.length, 5); assert.equal(session.peers[0], first);
+  interact(); minus.click(); minus.click(); apply.click();
+  assert.equal(session.peers.length, 3);
+  interact(); stop.click(); draw();
+  assert.equal(session.peers.length, 0);
+  assert.equal(get('play-mode').textContent, '练习模式 · 仅假人');
+  interact(); assert.ok(stop.disabled && minus.disabled);
+});
+
+test('the five-opponent play session creates separate dolls, labels and map markers and resets the rematch', t => {
+  const { scene, hud, session, get, camera } = sessionFixture(t, { botCount: 5 });
   const models = scene.children.flatMap(root => root.children.filter(m => m.isSkinnedMesh && !m.material.map && m.name === 'Clay sparring doll'));
   assert.equal(new Set(models.map(m => m.skeleton)).size, 5);
   assert.equal(new Set(models.map(m => m.material.color.getHex())).size, 5);
@@ -227,4 +282,99 @@ test('the five-opponent play session creates separate dolls, labels and map mark
   assert.ok(get('bout-result').hidden && session.blocked);
   assert.equal(session.peers.length, 5);
   assert.equal(hud.children.length, 4);
+});
+
+test('the campaign belt exposes only unlocked slots, refuses overflow and follows the actual held item', t => {
+  let bout;
+  const advance = RingBout.prototype.advance;
+  t.mock.method(RingBout.prototype, 'advance', function (...args) {
+    bout = this;
+    return advance.apply(this, args);
+  });
+  const { get, scene, session, camera } = sessionFixture(t, { stage: CAMPAIGN[1] });
+  const tick = (commands = []) => { session.step({ ...idle, commands }, STEP); session.update(STEP, camera, 900, 600); };
+  const slot = get('slot1'), discard = get('discard-action');
+  assert.deepEqual([slot.hidden, get('slot2').hidden, get('slot3').hidden], [false, true, true]);
+  assert.ok(slot.classes.get('empty') && slot.disabled && discard.hidden);
+  tick();
+  for (const bot of bout.bots) bot.brain.think = () => idle;
+  while (bout.phase === 'ready') tick();
+  bout.drinks.cans.length = 0;
+  const branch = bout.groundWeapons.find(drop => drop.kind === 'branch');
+  move(bout.you, branch.x, branch.y, branch.z);
+  tick(['pickup']);
+  assert.equal(slot.attributes.get('aria-label'), '第 1 格，树枝');
+  assert.equal(slot.attributes.get('aria-pressed'), 'true');
+  assert.equal(discard.hidden, false);
+  const stone = bout.groundWeapons.find(drop => drop.kind === 'stone');
+  move(bout.you, stone.x, stone.y, stone.z);
+  tick(['pickup']);
+  assert.ok(bout.groundWeapons.includes(stone));
+  assert.equal(get('pickup').disabled, true);
+  tick(['slot1']);
+  assert.equal(bout.you.weapon, 'fist');
+  assert.ok(discard.hidden);
+  tick(['slot1', 'discard']);
+  assert.equal(bout.projectiles[0].kind, 'branch');
+  assert.ok(scene.getObjectByName('Thrown branch').quaternion.toArray().every(Number.isFinite));
+  assert.ok(slot.classes.get('empty'));
+  tick(['pickup']);
+  assert.equal(slot.attributes.get('aria-label'), '第 1 格，石头');
+  tick(['tap']);
+  for (let i = 0; i < 90 && bout.you.weapon !== 'fist'; i++) tick();
+  assert.ok(slot.classes.get('empty') && discard.hidden);
+  assert.equal(slot.attributes.get('aria-label'), '第 1 格，空栏位');
+  bout.you.inventory.take('stone');
+  bout.random = () => 0;
+  bout.tryDisarm(bout.you, 45, 50, 1, 0);
+  tick();
+  assert.equal(get('weapon-loss').textContent, '石头被击落');
+  assert.equal(get('weapon-loss').hidden, false);
+});
+
+test('campaign results retry, advance all five stages in the same scene and restart from the finale', t => {
+  const changes = [];
+  let bout;
+  const advance = RingBout.prototype.advance;
+  t.mock.method(RingBout.prototype, 'advance', function (...args) {
+    bout = this;
+    return advance.apply(this, args);
+  });
+  const { get, scene, session, camera } = sessionFixture(t, {
+    stage: CAMPAIGN[0], onStageChange(stage) { changes.push(stage.number); },
+  });
+  const hero = scene.getObjectByName('YS');
+  function tick() { session.step(idle, STEP); session.update(STEP, camera, 900, 600); }
+  function result(victory) {
+    tick();
+    while (bout.phase === 'ready') tick();
+    if (victory) for (const bot of bout.bots) overboard(bot);
+    else overboard(bout.you);
+    for (let i = 0; i < 100 && get('bout-result').hidden; i++) tick();
+    assert.equal(get('bout-result').hidden, false);
+  }
+  for (const stage of CAMPAIGN) {
+    assert.equal(session.peers.length, stage.number);
+    assert.equal(session.items.filter(item => item.kind === 'chair').length, stage.vehicles.length);
+    assert.equal(session.items.filter(item => isWeapon(item.kind)).length, stage.weapons.length);
+    if (stage.number === 1) {
+      result(false);
+      assert.equal(get('bout-again').textContent, '重试本关');
+      get('bout-again').dispatchEvent(new Event('click'));
+      assert.deepEqual(changes, []);
+    }
+    result(true);
+    assert.equal(bout.you.inventory.slots.length, [1, 1, 2, 2, 3][stage.number - 1]);
+    if ([2, 4].includes(stage.number)) assert.match(get('bout-verdict').textContent, /已解锁/);
+    assert.equal(get('bout-again').textContent, stage.number === 5 ? '再战第一关' : '进入下一关');
+    get('bout-again').dispatchEvent(new Event('click'));
+    tick();
+    assert.ok(get('bout-result').hidden && session.blocked);
+    assert.equal(scene.getObjectByName('YS'), hero);
+    assert.ok(!bout.you.hasBranch && bout.you.stones === 0);
+  }
+  assert.equal(bout.you.inventory.slots.length, 3);
+  assert.deepEqual(changes, [2, 3, 4, 5, 1]);
+  assert.equal(session.peers.length, 1);
+  assert.equal(scene.getObjectByName('Wheelchair').visible, false);
 });

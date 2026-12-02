@@ -4,6 +4,7 @@ import test from 'node:test';
 import { RaycastResult, Vec3 } from 'cannon-es';
 import * as THREE from 'three';
 import { makeActor } from '../src/actor.mjs';
+import { makeWearer } from '../src/accessories.mjs';
 import { makeMover } from '../src/motion.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
 import { FLOOR_GROUP, STEP, impact, makeRingWorld } from '../src/ring-physics.mjs';
@@ -14,10 +15,12 @@ import {
   START,
   WATER,
   RING_DECK,
+  JUMP_ISLAND,
   RING_X,
   RING_Z,
   BOUT_SURFACES,
   DOCK_SURFACES,
+  PRACTICE_SURFACES,
   floorAt,
   seededRandom,
 } from '../src/world.mjs';
@@ -49,13 +52,13 @@ test('each scene draws the same ground it collides with, with open water in plac
   t.after(() => { if (original) globalThis.document = original; else delete globalThis.document; });
 
   const { world } = makeRingWorld();
-  const channel = (RING_DECK.x1 + DOCK_SURFACES[0].x0) / 2;
-  const points = [[START.x, START.z], [channel, 0.75], [RING_X, RING_Z],
+  const channel = (RING_DECK.x1 + JUMP_ISLAND.x0) / 2;
+  const points = [[START.x, START.z], [channel, 0.75], [RING_X, RING_Z], [-8.8,-5.5],
     ...BOUT_SURFACES.slice(1).map(s => [(s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2])];
-  for (const inRing of [true, false]) {
+  for (const [inRing, practice] of [[true, false], [false, false], [false, true]]) {
     const scene = new THREE.Scene();
-    const { surfaces } = addEnvironment(scene, new THREE.Vector3(), inRing);
-    assert.equal(surfaces, inRing ? BOUT_SURFACES : DOCK_SURFACES);
+    const { surfaces } = addEnvironment(scene, new THREE.Vector3(), inRing, practice);
+    assert.equal(surfaces, inRing ? BOUT_SURFACES : practice ? PRACTICE_SURFACES : DOCK_SURFACES);
     assert.equal(scene.getObjectByName(inRing ? 'quay' : 'arena'), undefined);
     scene.updateMatrixWorld(true);
     for (const [x, z] of points) {
@@ -91,22 +94,24 @@ test('a real AI wins against an idle player, and a player can win the rematch us
   assert.equal(bout.phase, 'ready');
   assert.equal(bout.winner, null);
   assert.equal(bout.hits.length, 0);
-  assert.equal(bout.rocks.length, 0);
+  assert.equal(bout.projectiles.length, 0);
   assert.equal(bout.world.bodies.length, 14);
   assert.ok(bout.world.bodies.includes(bout.chair.body));
   assert.equal(bout.world.constraints.length, 10);
   assert.equal(bout.you.weapon, 'fist');
-  assert.equal(bout.you.stones, 3);
+  assert.deepEqual(bout.you.inventory.slots, [null]);
+  bout.groundWeapons = [{ kind: 'branch', ...bout.you.player }];
+  bout.random = () => 0.99; // Keep the branch for this sustained combat trial.
   for (let i = 0; i < 40 / STEP && !bout.winner; i++) {
     const dx = bout.bot.player.x - bout.you.player.x,
       dz = bout.bot.player.z - bout.you.player.z,
       distance = Math.hypot(dx, dz);
-    const moving = distance >= 0.88;
+    const moving = distance >= 0.72;
     bout.advance(
       {
         x: moving ? dx / distance : 0,
         z: moving ? dz / distance : 0,
-        commands: i % 43 === 0 && distance < 1.65 ? ['branch', 'attack'] : [],
+        commands: i % 32 !== 0 ? [] : bout.you.weapon === 'fist' ? ['pickup'] : distance < 1.65 ? ['tap'] : [],
       },
       STEP,
     );
@@ -151,26 +156,27 @@ test('a glancing blow twists a joint, sweeps slide farther than punches, and a f
 
 test('a thrown stone travels under gravity, hits a body once, lands, and is recovered through the pickup command', () => {
   const bout = quietBout();
-  bout.tick({ ...still, commands: ['stone', 'attack'] });
+  bout.you.inventory.take('stone');
+  bout.tick({ ...still, commands: ['attack'] });
   let up = false,
     down = false;
   for (let i = 0; i < 160; i++) {
     bout.tick(still);
-    const r = bout.rocks[0];
+    const r = bout.projectiles[0];
     if (r?.body.velocity.y > 1) up = true;
     if (r?.body.velocity.y < -1) down = true;
     if (r?.landed) break;
   }
   assert.ok(up && down);
   assert.equal(bout.hits.filter((h) => h.kind === 'stone' && !h.onPlayer).length, 1);
-  const rock = bout.rocks[0];
+  const rock = bout.projectiles[0];
   assert.ok(rock.landed);
-  assert.equal(bout.you.stones, 2);
-  assert.equal(bout.nearestStone(bout.you), null);
+  assert.equal(bout.you.stones, 0);
+  assert.notEqual(bout.nearestPickup(bout.you)?.item, rock);
   place(bout.you, rock.body.position.x, RING_DECK.y + 0.88, rock.body.position.z - 0.38);
   bout.tick({ ...still, commands: ['pickup'] });
-  assert.equal(bout.you.stones, 3);
-  assert.equal(bout.rocks.length, 0);
+  assert.equal(bout.you.stones, 1);
+  assert.equal(bout.projectiles.length, 0);
   assert.equal(bout.world.bodies.includes(rock.body), false);
 });
 
@@ -198,10 +204,33 @@ test('fixed physics steps agree across frame rates and preserve a short command 
     fast = run(120);
   assert.ok(slow.bot.core.position.distanceTo(fast.bot.core.position) < 0.0001);
   const bout = quietBout();
-  bout.advance({ ...still, commands: ['branch', 'attack'] }, STEP / 3);
+  bout.you.inventory.take('branch');
+  bout.advance({ ...still, commands: ['attack'] }, STEP / 3);
   assert.equal(bout.you.attack, null);
   bout.advance(still, STEP * 0.7);
   assert.equal(bout.you.attack.kind, 'branch');
+});
+
+test('the long dinosaur hood has two extended square jaw tips and preserves other equipped items', () => {
+  const body = new THREE.Group(), outfit = makeWearer(body);
+  outfit.wear('432');
+  const shortHood = body.getObjectByName('恐龙头套');
+  const shortReach = new THREE.Box3().setFromObject(shortHood).max.z;
+  const glasses = body.getObjectByName('黄铜圆镜'), buoy = body.getObjectByName('救生圈');
+  outfit.wear('632');
+  const hood = body.getObjectByName('恐龙头套2');
+  assert.equal(shortHood.parent, null);
+  assert.equal(body.getObjectByName('黄铜圆镜'), glasses);
+  assert.equal(body.getObjectByName('救生圈'), buoy);
+  hood.updateWorldMatrix(true, true);
+  for (const y of [1.77, 1.49]) {
+    const tips = [-0.19, 0, 0.19].map(x => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, y, 1.4), new THREE.Vector3(0, 0, -1));
+      return ray.intersectObject(hood)[0].point.z;
+    });
+    assert.ok(Math.min(...tips) > 2 * shortReach);
+    assert.ok(Math.max(...tips) - Math.min(...tips) < 0.015);
+  }
 });
 
 test('the actual YS photo skin and plain AI mesh follow separate articulated bodies', async (t) => {
@@ -217,9 +246,38 @@ test('the actual YS photo skin and plain AI mesh follow separate articulated bod
   });
   const bytes = await readFile(new URL('../photo-doll.glb', import.meta.url));
   const actor = await makeActor(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  actor.outfit.wear('132');
   const scene = new THREE.Scene(),
     bout = quietBout(),
     view = makeRingView(scene, actor, false);
+  for (const [code, name] of [['432', '恐龙头套'], ['532', '南瓜头套']]) {
+    actor.outfit.wear(code);
+    view.you.outfit.wear(code);
+    const hood = view.you.bones.head.getObjectByName(name);
+    assert.equal(hood.children[0].geometry, actor.body.getObjectByName(name).children[0].geometry);
+    assert.ok(view.you.bones.head.getObjectByName('黄铜圆镜'));
+    assert.ok(view.you.bones.trunk.getObjectByName('救生圈'));
+    assert.equal(view.bot.root.getObjectByName(name), undefined);
+    hood.updateWorldMatrix(true, true);
+    for (const x of [-0.22, 0, 0.22]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, 1.65, 0.8), new THREE.Vector3(0, 0, -1), 0, 0.64);
+      assert.equal(ray.intersectObject(hood).length, 0, 'the hood opening must clear the face and lenses');
+    }
+  }
+  actor.outfit.wear('132');
+  const dockHat = actor.body.getObjectByName('工班安全帽');
+  actor.outfit.wear('130');
+  assert.equal(actor.body.getObjectByName('工班安全帽'), dockHat);
+  assert.equal(actor.body.getObjectByName('救生圈'), undefined);
+  view.you.outfit.wear('132');
+  const hat = view.you.bones.head.getObjectByName('工班安全帽');
+  const buoy = view.you.bones.trunk.getObjectByName('救生圈');
+  assert.ok(view.you.bones.head.getObjectByName('黄铜圆镜'));
+  assert.equal(view.bot.root.getObjectByName('工班安全帽'), undefined);
+  assert.notEqual(hat, dockHat);
+  assert.equal(hat.children[0].geometry, dockHat.children[0].geometry);
+  assert.ok(hat.getWorldPosition(new THREE.Vector3()).distanceTo(actor.body.worldToLocal(dockHat.getWorldPosition(new THREE.Vector3()))) < 1e-6);
+  const restHat = hat.position.clone(), restBuoy = buoy.position.clone();
   view.sync(bout, STEP);
   const mesh = (doll) => doll.root.children.find((node) => node.isSkinnedMesh);
   const player = mesh(view.you),
@@ -238,6 +296,8 @@ test('the actual YS photo skin and plain AI mesh follow separate articulated bod
     view.sync(bout, STEP);
   }
   scene.updateMatrixWorld(true);
+  assert.ok(hat.getWorldPosition(new THREE.Vector3()).distanceTo(view.you.bones.head.localToWorld(restHat)) < 1e-6);
+  assert.ok(buoy.getWorldPosition(new THREE.Vector3()).distanceTo(view.you.bones.trunk.localToWorld(restBuoy)) < 1e-6);
   assert.ok(view.bot.bones.leftArm.position.distanceTo(part.previousPosition) < 0.001);
   const arm = view.bot.bones.leftArm.quaternion,
     trunk = view.bot.bones.trunk.quaternion;

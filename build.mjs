@@ -19,14 +19,14 @@ const [bundle, model, npc, template, matchStyle, menuStyle, ringStyle, cover, li
   readFile(here('src/match.css'), 'utf8'),
   readFile(here('src/menu.css'), 'utf8'),
   readFile(here('src/ring.css'), 'utf8'),
-  readFile(here('src/art/menu-harbor.webp')),
+  readFile(here('src/art/menu-brawl.webp')),
   readFile(here('node_modules/three/LICENSE'), 'utf8'),
   readFile(here('node_modules/cannon-es/LICENSE'), 'utf8'),
 ]);
 const code = bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const html = template
   .replace('</head>', () => '<style>\n' + matchStyle + '\n' + menuStyle + '\n' + ringStyle + '\n</style>\n</head>')
-  .replace('__HARBOR_ART__', () => cover.toString('base64'))
+  .replace('__MENU_POSTER__', () => cover.toString('base64'))
   .replace('__CAMP_NPC__', () => npc.toString('base64'))
   .replace('__PHOTO_DOLL__', () => model.toString('base64'))
   .replace('__GAME_CODE__', () => code)

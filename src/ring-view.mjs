@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { BOUT_SURFACES, SPARRING_PADS, floorAt } from './world.mjs';
-import { branchModel, BRANCH_TIP, stoneModel } from './weapons.mjs';
+import { BRANCH_TIP, weaponModels } from './weapon-models.mjs';
+import { WEAPONS, WEAPON_KINDS } from './match-rules.mjs';
+import { makeBoltFlight, makeBoltPins } from './bolt-view.mjs';
 import { LIMBS, STEP, STRIKES } from './ring-physics.mjs';
 import { canModel, makeEnergyAura, makeChairView } from './ring-props.mjs';
+import { makeWearer } from './accessories.mjs';
 
 const clamp = THREE.MathUtils.clamp,
   smooth = THREE.MathUtils.smoothstep;
+const forward = new THREE.Vector3(0, 0, 1);
 const shaftAxis = BRANCH_TIP.clone().normalize();
 const scratch = new THREE.Vector3(),
   targetQuaternion = new THREE.Quaternion();
@@ -55,7 +59,7 @@ function skinSource(actor) {
   return pieces;
 }
 
-function doll(scene, pieces, clayColor, canTemplate, calm) {
+function doll(scene, pieces, clayColor, models, calm) {
   const root = new THREE.Group(),
     bones = {};
   const clay = clayColor
@@ -98,10 +102,10 @@ function doll(scene, pieces, clayColor, canTemplate, calm) {
       bones.head.add(eye);
     }
   }
-  const branch = branchModel(),
-    stone = stoneModel(),
-    can = canTemplate.clone();
-  root.add(branch, stone, can);
+  const held = Object.fromEntries(WEAPON_KINDS.map(kind => [kind, models[kind].clone()]));
+  const loaded = held.crossbow.getObjectByName('Loaded bolt');
+  const can = models.drink.clone(), pins = makeBoltPins(part => bones[part]);
+  root.add(...Object.values(held), can);
   const aura = makeEnergyAura(root, calm);
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.41, 0.455, 36),
@@ -118,6 +122,7 @@ function doll(scene, pieces, clayColor, canTemplate, calm) {
   return {
     bones,
     root,
+    outfit: makeWearer(root, bones),
     sync(fighter, blend, time) {
       root.visible = !fighter.out;
       if (fighter.out) return;
@@ -142,10 +147,16 @@ function doll(scene, pieces, clayColor, canTemplate, calm) {
         .applyQuaternion(hand.quaternion)
         .add(hand.position);
       const showing = fighter.drinking || fighter.attack?.kind === 'heavy' ? null : fighter.weapon;
-      branch.visible = showing === 'branch';
-      stone.visible = showing === 'stone' && !fighter.attack?.released;
-      branch.position.copy(wrist);
-      stone.position.copy(wrist);
+      for (const kind of WEAPON_KINDS) {
+        held[kind].visible = showing === kind;
+        if (held[kind].visible) held[kind].position.copy(wrist);
+      }
+      held.branch.quaternion.setFromUnitVectors(shaftAxis, fighter.shaft);
+      held.shovel.quaternion.setFromUnitVectors(forward, fighter.shaft);
+      held.crossbow.rotation.set(0, fighter.heading, 0);
+      loaded.visible = fighter.attack?.kind !== 'crossbow' || !fighter.attack.released ||
+        fighter.attack.age > 0.9 * STRIKES.crossbow.time;
+      pins(fighter.bolts);
       can.visible = fighter.hasDrink;
       if (fighter.drinking) {
         can.position.copy(wrist);
@@ -156,7 +167,6 @@ function doll(scene, pieces, clayColor, canTemplate, calm) {
         can.position.set(0.265, -0.13, 0.035).applyQuaternion(bones.trunk.quaternion).add(bones.trunk.position);
         can.quaternion.copy(bones.trunk.quaternion);
       }
-      branch.quaternion.setFromUnitVectors(shaftAxis, scratch.copy(fighter.shaft));
       aura.update(bones.trunk, fighter.boostLeft, time);
     },
   };
@@ -218,22 +228,49 @@ function makeSparks(scene, calm) {
   };
 }
 
-export function makeRingView(scene, actor, calm, botCount = 1) {
+export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) {
   const pieces = skinSource(actor),
-    canTemplate = canModel(),
-    you = doll(scene, pieces, null, canTemplate, calm),
-    bots = SPARRING_PADS.slice(0, botCount).map(pad => doll(scene, pieces, pad.color, canTemplate, calm));
-  const chairView = makeChairView(scene),
-    cans = new Map();
+    models = { ...weaponModels(), drink: canModel() },
+    you = doll(scene, pieces, null, models, calm),
+    bots = [], cans = new Map();
+  let chairView;
+  function configure(count, vehicle) {
+    while (bots.length < count) bots.push(doll(scene, pieces, SPARRING_PADS[bots.length].color, models, calm));
+    bots.forEach((bot, i) => { bot.root.visible = i < count; });
+    if (vehicle && !chairView) chairView = makeChairView(scene);
+    if (chairView) chairView.root.visible = vehicle;
+  }
+  configure(botCount, hasChair);
   const haloGeometry = new THREE.RingGeometry(0.23, 0.28, 24);
   const haloMaterial = new THREE.MeshBasicMaterial({
     color: 0xcbf56e,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const sparks = makeSparks(scene, calm),
-    thrown = new Map(),
-    prototype = stoneModel();
+  const sparks = makeSparks(scene, calm), thrown = new Map(), ground = new Map();
+  const flights = makeBoltFlight(scene);
+  const weaponHalo = new THREE.MeshBasicMaterial({ color: 0xffce86, depthWrite: false, side: THREE.DoubleSide });
+  let lastWeapons, lastCount;
+  function syncWeapons(items) {
+    if (lastWeapons === items && lastCount === items.length) return;
+    lastWeapons = items; lastCount = items.length;
+    for (const [item, model] of ground) {
+      if (!items.includes(item)) { model.removeFromParent(); ground.delete(item); }
+    }
+    for (const item of items) {
+      if (ground.has(item)) continue;
+      const group = new THREE.Group(), mesh = models[item.kind].clone();
+      const halo = new THREE.Mesh(haloGeometry, weaponHalo);
+      const spec = WEAPONS[item.kind];
+      group.name = 'Ground ' + item.kind;
+      group.position.set(item.x, item.y + 0.015, item.z);
+      group.rotation.y = item.x * 1.7;
+      mesh.position.set(0, spec.ground, -spec.center);
+      halo.rotation.x = -Math.PI / 2;
+      halo.scale.setScalar(item.kind === 'stone' ? 1.3 : 2.5);
+      group.add(mesh, halo); scene.add(group); ground.set(item, group);
+    }
+  }
   let shake = 0,
     clock = 0;
   return {
@@ -249,8 +286,10 @@ export function makeRingView(scene, actor, calm, botCount = 1) {
     sync(bout, dt) {
       const blend = clamp(bout.carry / STEP, 0, 1);
       you.sync(bout.you, blend, clock);
-      bots.forEach((model, i) => model.sync(bout.bots[i], blend, clock));
-      chairView.update(bout.chair, blend);
+      bout.bots.forEach((bot, i) => bots[i].sync(bot, blend, clock));
+      if (chairView && bout.chair) chairView.update(bout.chair, blend);
+      syncWeapons(bout.groundWeapons);
+      flights(bout.bolts);
       for (const [can, model] of cans)
         if (!bout.drinks.cans.includes(can)) {
           model.removeFromParent();
@@ -262,7 +301,7 @@ export function makeRingView(scene, actor, calm, botCount = 1) {
           model = new THREE.Group();
           model.name = 'Drink pickup';
           model.position.set(can.x, can.y + 0.014, can.z);
-          const item = canTemplate.clone(),
+          const item = models.drink.clone(),
             halo = new THREE.Mesh(haloGeometry, haloMaterial);
           item.scale.setScalar(1.22);
           halo.rotation.x = -Math.PI / 2;
@@ -279,27 +318,27 @@ export function makeRingView(scene, actor, calm, botCount = 1) {
         sparks.burst(hit);
         shake = Math.max(shake, STRIKES[hit.kind].feedback);
       }
-      for (const [rock, mesh] of thrown) {
-        if (!bout.rocks.includes(rock)) {
-          mesh.removeFromParent();
-          thrown.delete(rock);
-        }
+      for (const [item, mesh] of thrown) {
+        if (!bout.projectiles.includes(item)) { mesh.removeFromParent(); thrown.delete(item); }
       }
-      for (const rock of bout.rocks) {
-        let mesh = thrown.get(rock);
+      for (const item of bout.projectiles) {
+        let mesh = thrown.get(item);
         if (!mesh) {
-          mesh = prototype.clone();
-          thrown.set(rock, mesh);
-          scene.add(mesh);
+          mesh = new THREE.Group();
+          mesh.name = 'Thrown ' + item.kind;
+          const model = models[item.kind].clone();
+          model.position.z = -(WEAPONS[item.kind]?.center ?? 0);
+          mesh.add(model); thrown.set(item, mesh); scene.add(mesh);
         }
-        mesh.position.copy(rock.body.previousPosition).lerp(rock.body.position, blend);
-        mesh.quaternion.copy(rock.body.quaternion);
+        mesh.position.copy(item.body.previousPosition).lerp(item.body.position, blend);
+        mesh.quaternion.copy(item.body.previousQuaternion).slerp(targetQuaternion.copy(item.body.quaternion), blend);
       }
       sparks.draw(dt);
       clock += dt;
       shake = Math.max(0, shake - 4.2 * dt);
     },
-    reset() {
+    reset(count = botCount, vehicle = hasChair) {
+      configure(count, vehicle);
       shake = 0;
       sparks.clear();
     },

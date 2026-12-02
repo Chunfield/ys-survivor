@@ -1,13 +1,42 @@
 export const CAPACITY = 6;
 export const WIN_SCORE = 5;
 export const MAX_HP = 100;
-export const START_STONES = 3;
 export const SLOT_COLORS = ['#fcc879', '#89c2ff', '#e9a0cf', '#b0d58a', '#bfa8ff', '#70d8d4'];
+export const CROSSBOW_FIRE_RATE_SCALE = 0.9, BOLT_IMPACT_GAIN = 1.2;
+export const BOLT_SHOVE = 5.4 * BOLT_IMPACT_GAIN;
+const CROSSBOW_CYCLE = 0.84 / CROSSBOW_FIRE_RATE_SCALE;
 export const ATTACKS = {
   fist:   { duration: 0.30, from: 0.20, to: 0.65, damage: 25, reach: 0.95 },
   branch: { duration: 0.48, from: 0.29, to: 0.70, damage: 34, reach: 1.55 },
   stone:  { duration: 0.45, release: 0.52, damage: 38 },
+  shovel: { duration: 0.70, from: 0.37, to: 0.71, damage: 39, reach: 1.82 },
+  crossbow: { duration: CROSSBOW_CYCLE, release: 0.252 / CROSSBOW_CYCLE, damage: 10 },
 };
+export const BOLT_STACK_LIMIT = 6, BOLT_STACK_BONUS = 0.25;
+export const WEAPONS = {
+  fist: { name: '徒手', action: '轻拳' },
+  branch: {
+    name: '树枝', action: '挥击', category: '近战',
+    description: '出手轻快，树梢横扫身前。贴近对手时可以连续挥击。',
+    center: 0.43, ground: 0.07, toss: { strike: 'thrownBranch', damage: 22, box: [0.075, 0.075, 0.52] },
+  },
+  stone: {
+    name: '石头', action: '投掷', category: '投掷',
+    description: '把手里的石头投向对手。石头落地后可以再拾取。',
+    center: 0, ground: 0.15, toss: { strike: 'stone', damage: ATTACKS.stone.damage },
+  },
+  shovel: {
+    name: '铲子', action: '上挑', category: '近战',
+    description: '压低铲面再向前上挑。出手比树枝慢，铲头够得更远，能把对手挑向空中。',
+    center: 0.50, ground: 0.09, toss: { strike: 'thrownShovel', damage: 26, box: [0.18, 0.08, 0.68] },
+  },
+  crossbow: {
+    name: '十字弩', action: '射箭', category: '远程',
+    description: '朝面前射出一箭。每次发射的方向略有偏差，飞得越远，下坠越明显。命中后箭会留在角色身上。',
+    center: 0.14, ground: 0.13, toss: { strike: 'thrownCrossbow', damage: 18, box: [0.45, 0.11, 0.38] },
+  },
+};
+export const WEAPON_KINDS = Object.keys(WEAPONS).filter(kind => kind !== 'fist');
 
 export function roomCode(value) {
   return typeof value === 'string' && /^[a-z0-9_-]{1,24}$/i.test(value) ? value.toUpperCase() : null;

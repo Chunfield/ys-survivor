@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#283e36">
-  <title>YS Survivor · 主菜单</title>
+  <title>YS BRAWL · 主菜单</title>
   <style>
     :root{
       color-scheme:light;font-family:"Barlow","PingFang SC","Microsoft Yahei",system-ui,sans-serif;
@@ -35,24 +35,26 @@
     #map{display:block;width:100%;height:auto;border-radius:2px}
     .north{position:absolute;right:5px;top:4px;color:#e5dbbd;font:700 10px/1.2 "Barlow",sans-serif}
     .belt{position:absolute;left:var(--left);bottom:var(--bottom);display:flex;gap:4px;padding:4px;border-radius:6px;pointer-events:auto}
+    #weapon-loss{position:absolute;left:0;bottom:calc(100% + 6px);padding:4px 8px;border-left:2px solid var(--gold);border-radius:2px;background:#293b35;color:#ffe0a1;font-size:13px;white-space:nowrap;pointer-events:none}
     .slot{position:relative;display:grid;align-content:end;justify-items:center;gap:3px;width:var(--slot-width);height:66px;
       padding:6px 2px;border:1px solid #bdc6a650;border-radius:3px;background:#395046;color:#f3ead1;font-size:12px;font-weight:600;line-height:1.1}
     .slot[aria-pressed="true"]{background:#506253;border-color:var(--gold);box-shadow:inset 0 -3px #eac783}
-    .slot.empty{background:#30463e;border-color:#afbaa130;color:#c1c4af}
-    .slot.empty .icon{opacity:.46}
+    .slot.empty{background:#30463e;border-color:#afbaa130}
+    .slot.empty > *{display:none}
     .slot:not(:disabled):hover,.action:not(:disabled):hover{border-color:var(--gold)}
-    .hotkey,.quantity{position:absolute;top:4px;font-family:"Barlow",sans-serif;font-size:10px;line-height:1;color:#e1d2af;font-variant-numeric:tabular-nums}
-    .hotkey{left:5px}.quantity{right:5px}
+    .hotkey{position:absolute;top:4px;left:5px;font-family:"Barlow",sans-serif;font-size:10px;line-height:1;color:#e1d2af;font-variant-numeric:tabular-nums}
     .icon,.icon::before,.icon::after{display:block}
     .icon{width:34px;height:30px;position:relative;overflow:hidden}
     .icon::before,.icon::after{content:"";position:absolute}
-    .icon-fist{background:linear-gradient(150deg,#f3d7a4 48%,#c99868 52%);clip-path:polygon(5% 31%,15% 18%,26% 18%,31% 10%,44% 10%,49% 6%,61% 8%,67% 15%,77% 16%,87% 30%,80% 43%,86% 38%,96% 46%,91% 66%,69% 84%,67% 97%,29% 97%,25% 81%,12% 67%)}
-    .icon-fist::before{width:24px;height:11px;left:3px;top:7px;transform:rotate(-22deg);background:repeating-linear-gradient(90deg,transparent 0 6px,#926845 6px 8px)}
-    .icon-fist::after{left:6px;bottom:4px;width:19px;height:3px;transform:rotate(-12deg);background:#e7c696}
     .icon-branch{background:linear-gradient(40deg,#846047 17%,#d0a26e 42%,#b48455 78%,#edd19a 80%);clip-path:polygon(0 84%,29% 55%,44% 46%,43% 10%,48% 5%,54% 37%,81% 16%,92% 3%,98% 8%,87% 25%,64% 45%,85% 43%,88% 48%,59% 55%,35% 69%,12% 98%,5% 98%)}
     .icon-stone{background:#a5b7b4;clip-path:polygon(4% 54%,17% 29%,48% 12%,78% 22%,96% 53%,89% 76%,51% 90%,16% 86%)}
     .icon-stone::before{inset:0;background:#d0d6c9;clip-path:polygon(4% 54%,17% 29%,48% 12%,72% 26%,51% 51%,22% 64%)}
     .icon-stone::after{inset:0;background:#718783;clip-path:polygon(22% 64%,51% 51%,72% 26%,96% 53%,89% 76%,51% 90%,16% 86%)}
+    .icon-shovel::before{inset:0;background:linear-gradient(43deg,#e2b674,#94623e 62%,#395757 63%);clip-path:polygon(3% 76%,17% 91%,26% 80%,20% 74%,15% 80%,11% 75%,18% 68%,24% 73%,69% 22%,76% 28%,29% 80%,18% 98%,0 79%)}
+    .icon-shovel::after{inset:0;background:linear-gradient(48deg,#667f82 25%,#bad0ce 52%,#769598 54%,#dce3d7);clip-path:polygon(49% 28%,68% 9%,82% 3%,98% 2%,98% 21%,92% 36%,75% 55%)}
+    .icon-crossbow{background:linear-gradient(120deg,transparent 47%,#b38a57 48%,#edc07c 53%,transparent 54%);clip-path:polygon(1% 3%,99% 3%,99% 92%,52% 100%,35% 91%,25% 70%,1% 82%)}
+    .icon-crossbow::before{inset:0;background:linear-gradient(120deg,#a9c2ba,#48787c 60%,#e1b372 63%,#69878b 70%);clip-path:polygon(2% 29%,13% 21%,45% 22%,59% 26%,73% 18%,77% 24%,70% 34%,86% 48%,98% 72%,96% 84%,85% 66%,73% 49%,58% 37%,39% 32%,14% 29%)}
+    .icon-crossbow::after{inset:0;background:#e6c58a;clip-path:polygon(4% 28%,34% 75%,94% 80%,94% 83%,31% 78%,2% 29%)}
     .controls{position:absolute;right:var(--right);bottom:var(--bottom);display:grid;justify-items:end;gap:7px}
     .action{pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;min-width:90px;padding:6px 13px;border-radius:5px;font-size:14px;font-weight:650}
     #pickup{background:#f6e5bff5;color:#3d493b;border-color:#b69765}
@@ -69,13 +71,6 @@
     .maneuvers .action{min-width:0;padding:6px 9px;font-size:13px}
     .character-label{position:absolute;top:0;left:0;padding:2px 5px;border-radius:3px;background:#2a4145df;color:#f3e4bd;font-size:10px;line-height:1.2;pointer-events:none}
 
-    #resident-dialog{margin:auto;width:min(310px,88vw);padding:19px;border-radius:6px;border:1px solid #b4bba4;background:#f3ecd7;color:#2c443e}
-    #resident-dialog::backdrop{background:#17303574}
-    #resident-dialog h2{font-size:18px;margin:0 0 8px}
-    #resident-dialog p{margin:0 0 15px;font-size:14px;line-height:1.6}
-    #resident-dialog footer{display:flex;justify-content:flex-end;gap:7px}
-    #resident-dialog button{border:0;border-radius:3px;padding:9px 12px;background:#d9dfce}
-    #resident-dialog #claim-stone{background:#375651;color:#fff1d1}
     #status{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:85vw;margin:0;padding:14px 20px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:6px}
     @media(any-pointer:coarse){#stick{display:block}.movement,.action kbd,.hotkey{display:none}.action{min-height:46px}.controls{gap:8px}.maneuvers .action{min-width:48px;min-height:44px}}
     @media(max-width:540px),(max-height:470px){
@@ -86,36 +81,81 @@
   </style>
 </head>
 <body>
-  <main aria-label="YS Survivor 网页游戏">
+  <main aria-label="YS BRAWL 网页游戏">
     <section id="title-menu" aria-labelledby="menu-title">
-      <div class="title-art" aria-hidden="true"><img src="data:image/webp;base64,__HARBOR_ART__" alt="" width="1440" height="1120"></div>
+      <div class="title-art" aria-hidden="true"><img src="data:image/webp;base64,__MENU_POSTER__" alt="" width="1672" height="941"></div>
       <div class="title-content">
-        <div class="title-place"><span class="emblem" aria-hidden="true"></span>松湾货运码头</div>
-        <h1 id="menu-title" aria-label="YS Survivor"><span>YS</span><span>SURVIVOR</span></h1>
+        <h1 id="menu-title" lang="en"><span>YS</span> <span>BRAWL</span></h1>
         <nav class="mode-choices" aria-label="选择游戏模式">
-          <label class="sparring-choice" for="sparring-count">擂台陪练人数
-            <select id="sparring-count">
-              <option value="1">1 名</option><option value="2">2 名</option><option value="3">3 名</option>
-              <option value="4">4 名</option><option value="5">5 名</option>
-            </select>
-          </label>
-          <a class="mode-choice mode-solo" id="choose-solo" href="?mode=solo">
+          <button class="mode-choice mode-solo" id="choose-solo" type="button" aria-haspopup="dialog" aria-controls="solo-menu">
             <span class="mode-symbol" aria-hidden="true"><i></i></span>
-            <span class="mode-text"><strong>浮台擂台</strong><small>单人对战 · 将全部陪练打落水</small></span>
+            <span class="mode-text"><strong>单人模式</strong><small>练习模式 · 五关战役</small></span>
             <span class="mode-arrow" aria-hidden="true"></span>
-          </a>
-          <a class="mode-choice mode-practice" id="choose-practice" href="?mode=solo&amp;area=dock">
-            <span class="mode-symbol target-symbol" aria-hidden="true"></span>
-            <span class="mode-text"><strong>码头练习</strong><small>自由练习 · 拾取武器、击打木桩</small></span>
-            <span class="mode-arrow" aria-hidden="true"></span>
-          </a>
+          </button>
           <button class="mode-choice mode-online" type="button" id="choose-online" aria-haspopup="dialog" aria-controls="room-lobby" disabled>
             <span class="mode-symbol group-symbol" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="mode-text"><strong>联机对战</strong><small class="online-description">2–6 人同场，自由对战</small><small class="online-unavailable">暂未开放</small></span>
             <span class="mode-arrow" aria-hidden="true"></span>
           </button>
         </nav>
+        <button id="choose-outfit" type="button" aria-haspopup="dialog" aria-controls="wardrobe">
+          <span class="hanger" aria-hidden="true"></span><strong>角色装扮</strong>
+          <span id="equipped-look">原装 YS</span><span aria-hidden="true">›</span>
+        </button>
+        <button id="choose-guide" type="button" aria-haspopup="dialog" aria-controls="weapon-guide">
+          <span class="guide-book" aria-hidden="true"></span><strong>武器图鉴</strong><span aria-hidden="true">›</span>
+        </button>
       </div>
+      <dialog id="weapon-guide" aria-labelledby="guide-title">
+        <header class="wardrobe-heading"><h2 id="guide-title">武器图鉴</h2><button id="guide-back" type="button" aria-label="返回主菜单">×</button></header>
+        <div class="guide-layout">
+          <div class="guide-stage">
+            <canvas id="guide-model"></canvas><span id="guide-illustration" aria-hidden="true" hidden></span>
+            <button type="button" id="guide-turn" hidden>⟳ 旋转</button>
+          </div>
+          <div class="guide-details">
+            <div id="guide-choices" role="group" aria-label="选择武器"></div>
+            <div class="guide-entry" aria-live="polite">
+              <div class="guide-nameplate"><h3 id="guide-name"></h3><span id="guide-type"></span></div>
+              <p id="guide-description"></p><p id="guide-effect" hidden></p>
+              <div class="guide-actions"><kbd>J</kbd><span id="guide-action"></span><kbd>L</kbd><span>抛出</span></div>
+              <small id="guide-location"></small>
+            </div>
+          </div>
+        </div>
+      </dialog>
+      <dialog id="solo-menu" aria-labelledby="solo-title">
+        <div class="lobby-heading"><h2 id="solo-title">单人模式</h2><button type="button" id="solo-back" aria-label="返回主菜单">×</button></div>
+        <a class="solo-option" id="choose-practice" href="?mode=solo&amp;area=dock"><strong>练习模式</strong><small>自由练招，靠近假人按 E 添加陪练</small></a>
+        <a class="solo-option" id="choose-campaign" href="?mode=solo&amp;area=campaign&amp;level=1"><strong>战役模式</strong><small>从第一关开始，击落所有敌人</small></a>
+      </dialog>
+      <dialog id="wardrobe" aria-labelledby="wardrobe-title">
+        <header class="wardrobe-heading">
+          <h2 id="wardrobe-title">角色装扮</h2>
+          <button type="button" id="wardrobe-close" aria-label="取消并返回主菜单">×</button>
+        </header>
+        <div class="wardrobe-layout">
+          <div class="wardrobe-preview">
+            <div class="wardrobe-stage">
+              <canvas id="outfit-model" aria-label="YS 装扮试戴，拖动可旋转"></canvas>
+              <span id="preview-notice" role="status">正在载入试戴模型…</span>
+            </div>
+            <div class="wardrobe-caption">
+              <strong id="fitting-name">原装 YS</strong>
+              <button type="button" id="turn-outfit" disabled><span aria-hidden="true">⟳</span> 转身</button>
+            </div>
+          </div>
+          <div class="wardrobe-controls">
+            <fieldset class="outfit-presets"><legend>套装</legend><div id="outfit-presets"></div></fieldset>
+            <div id="outfit-tabs" role="tablist" aria-label="饰品分类"></div>
+            <div id="outfit-slots"></div>
+          </div>
+        </div>
+        <footer class="wardrobe-footer">
+          <span id="wardrobe-message" role="status"></span>
+          <button id="wardrobe-cancel" type="button">取消</button><button id="wear-outfit" type="button">保存并穿戴</button>
+        </footer>
+      </dialog>
       <dialog id="room-lobby" aria-labelledby="lobby-title">
         <div class="lobby-heading"><h2 id="lobby-title">联机对战</h2><button type="button" id="lobby-back" aria-label="返回主菜单">×</button></div>
         <p>和朋友输入相同的房间号即可同场，最多 6 人。</p>
@@ -130,7 +170,7 @@
     </section>
     <header id="play-header" class="place" hidden>
       <button type="button" id="play-menu-open" class="home-link" aria-haspopup="dialog" aria-controls="play-menu" aria-expanded="false" aria-keyshortcuts="Escape">菜单 <kbd aria-hidden="true">Esc</kbd></button>
-      <div><h1>YS SURVIVOR</h1><p id="play-mode"></p></div>
+      <div><h1 lang="en">YS BRAWL</h1><p id="play-mode"></p></div>
       <a id="solo-area-link" hidden></a>
     </header>
     <dialog id="play-menu" aria-labelledby="play-menu-title">
@@ -139,11 +179,27 @@
       <button type="button" id="play-resume">继续游戏</button>
       <a data-menu-link href="?">返回主菜单</a>
     </dialog>
-    <canvas id="game" tabindex="0" aria-label="松湾货运码头" aria-describedby="instructions" hidden></canvas>
-    <p id="instructions" class="sr-only">用 WASD、方向键或摇杆移动。空格跳跃，Shift 短冲，J 轻攻击，可在空中出招。E 拾取物品或与补给员交谈。1、2、3 切换武器。</p>
+    <dialog id="sparring-dialog" aria-labelledby="sparring-title">
+      <div class="lobby-heading"><h2 id="sparring-title">AI 陪练</h2><button type="button" id="sparring-back" aria-label="取消调整">×</button></div>
+      <div class="sparring-row" role="group" aria-labelledby="sparring-label">
+        <label id="sparring-label" for="sparring-number">陪练人数</label>
+        <div class="sparring-stepper">
+          <button type="button" id="sparring-minus" aria-label="减少一名陪练">−</button>
+          <output id="sparring-number" aria-live="polite">0 名</output>
+          <button type="button" id="sparring-plus" aria-label="增加一名陪练">+</button>
+        </div>
+      </div>
+      <div class="lobby-actions">
+        <button type="button" id="sparring-stop">关闭陪练</button>
+        <button type="button" id="sparring-apply">应用</button>
+      </div>
+    </dialog>
+    <canvas id="game" tabindex="0" aria-label="游戏场地" aria-describedby="instructions" hidden></canvas>
+    <p id="instructions" class="sr-only">用 WASD、方向键或摇杆移动。空格跳跃，Shift 短冲，J 轻攻击，可在空中出招。E 拾取物品或与补给员交谈。数字键选择栏位，再按一次收起。L 抛出手中物品。</p>
     <div id="hud" hidden>
       <span id="ys-label" class="character-label" aria-hidden="true">YS</span>
       <span id="resident-label" class="character-label resident-label" aria-hidden="true">补给员</span>
+      <span id="practice-label" class="character-label" aria-hidden="true" hidden>练习假人</span>
       <span id="bot-label" class="character-label sparring-label" aria-hidden="true" hidden>陪练 AI</span>
       <section id="bout-hud" aria-label="浮台擂台" hidden>
         <span class="bout-vs">YS <i>VS</i> <span id="bout-team" aria-live="polite">陪练</span></span>
@@ -155,19 +211,21 @@
       <section id="bout-result" role="region" aria-labelledby="bout-outcome" hidden>
         <p id="bout-verdict"></p><h2 id="bout-outcome"></h2>
         <button type="button" id="bout-again">再来一局</button>
-        <a id="bout-practice" href="?mode=solo&amp;area=dock">去码头练习</a>
+        <a id="bout-practice" href="?mode=solo&amp;area=dock">去练习</a>
       </section>
       <aside class="map-wrap" aria-label="小地图"><canvas id="map" aria-label="码头俯视图，箭头标出 YS，浅绿菱形标出补给员，圆点标出地上的武器"></canvas><span class="north" aria-hidden="true">N</span></aside>
       <div class="belt" role="group" aria-label="武器物品栏">
-        <button type="button" class="slot" data-command="fist" aria-keyshortcuts="1" aria-pressed="true"><span class="hotkey">1</span><span class="icon icon-fist" aria-hidden="true"></span>徒手</button>
-        <button type="button" class="slot" data-command="branch" aria-keyshortcuts="2" aria-pressed="false" disabled><span class="hotkey">2</span><span class="icon icon-branch" aria-hidden="true"></span>树枝</button>
-        <button type="button" class="slot" data-command="stone" aria-keyshortcuts="3" aria-pressed="false" disabled><span class="hotkey">3</span><span class="quantity" id="stone-count">×0</span><span class="icon icon-stone" aria-hidden="true"></span>石头</button>
+        <output id="weapon-loss" role="status" hidden></output>
+        <button type="button" class="slot empty" data-command="slot1" aria-keyshortcuts="1" aria-pressed="false" aria-label="第 1 格，空栏位" disabled><span class="hotkey">1</span><span class="icon" aria-hidden="true"></span><span class="slot-name"></span></button>
+        <button type="button" class="slot empty" data-command="slot2" aria-keyshortcuts="2" aria-pressed="false" aria-label="第 2 格，空栏位" disabled hidden><span class="hotkey">2</span><span class="icon" aria-hidden="true"></span><span class="slot-name"></span></button>
+        <button type="button" class="slot empty" data-command="slot3" aria-keyshortcuts="3" aria-pressed="false" aria-label="第 3 格，空栏位" disabled hidden><span class="hotkey">3</span><span class="icon" aria-hidden="true"></span><span class="slot-name"></span></button>
       </div>
       <div id="stick" aria-label="拖动摇杆移动"><span class="knob"></span></div>
       <div class="controls">
         <button type="button" class="action" id="chair-action" data-command="ride" aria-keyshortcuts="F" hidden><kbd aria-hidden="true">F</kbd><span class="label">坐上轮椅</span></button>
         <button type="button" class="action" id="pickup" data-command="pickup" aria-keyshortcuts="E" hidden><kbd aria-hidden="true">E</kbd><span class="label">拾取</span></button>
         <div class="maneuvers">
+          <button type="button" class="action" id="discard-action" data-command="discard" aria-keyshortcuts="L" hidden><kbd aria-hidden="true">L</kbd>抛出</button>
           <button type="button" class="action" id="dash-action" data-command="dash" aria-keyshortcuts="Shift"><kbd aria-hidden="true">Shift</kbd><span class="label">短冲</span></button>
           <button type="button" class="action" id="jump-action" data-command="jump" aria-keyshortcuts="Space"><kbd aria-hidden="true">空格</kbd>跳跃</button>
         </div>
@@ -176,11 +234,6 @@
         <span class="movement">WASD / 方向键移动</span>
       </div>
     </div>
-    <dialog id="resident-dialog" aria-labelledby="resident-title">
-      <h2 id="resident-title">补给员</h2>
-      <p id="resident-speech" aria-live="polite"></p>
-      <footer><button type="button" id="resident-leave">离开</button><button type="button" id="claim-stone">领一枚石头</button></footer>
-    </dialog>
     <section id="match-panel" hidden aria-label="联机对战">
       <header><strong id="room-label"></strong><span id="room-size"></span><button type="button" id="invite-open">邀请</button></header>
       <div id="match-notice" role="status">正在连接房间…</div>
@@ -195,7 +248,7 @@
       <label for="room-url">房间链接</label><input id="room-url" type="text" readonly>
       <div><button type="button" id="invite-close">关闭</button><button type="button" id="copy-room">复制链接</button></div>
     </dialog>
-    <p role="status" id="status" hidden>正在进入松湾货运码头…</p>
+    <p role="status" id="status" hidden>正在进入对局…</p>
     <noscript>请启用 JavaScript 进入游戏。</noscript>
   </main>
   <script type="application/octet-stream" id="doll-bytes">__PHOTO_DOLL__</script>

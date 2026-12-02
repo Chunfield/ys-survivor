@@ -1,7 +1,10 @@
 import { CAPACITY, WIN_SCORE, MAX_HP, SLOT_COLORS } from './match-rules.mjs';
 import { makeMatchView } from './match-view.mjs';
 import { WEAPONS } from './weapons.mjs';
+import { makeWeaponBelt } from './weapon-belt.mjs';
 import { newRoomCode, roomURL } from './menu.mjs';
+
+import { readUnlockedSlots } from './campaign.mjs';
 
 const byId = id => document.getElementById(id);
 function text(node, value) { if (node.textContent !== value) node.textContent = value; }
@@ -9,7 +12,7 @@ function text(node, value) { if (node.textContent !== value) node.textContent = 
 function makeMatchHud(room, hud) {
   const panel = byId('match-panel'), notice = byId('match-notice'), size = byId('room-size');
   const vitality = byId('self-health'), sizeText = byId('health-text'), selfLabel = byId('self-label');
-  const slots = Array.from(hud.querySelectorAll('.slot')), attack = byId('attack'), pickup = byId('pickup');
+  const updateBelt = makeWeaponBelt(hud), attack = byId('attack'), pickup = byId('pickup');
   const attackLabel = attack.querySelector('.label'), pickupLabel = pickup.querySelector('.label');
   const scores = byId('score-list');
   let scoreKey = '';
@@ -22,7 +25,7 @@ function makeMatchHud(room, hud) {
     vitality.value = 0; text(selfLabel, 'YS'); text(sizeText, '—');
     scores.replaceChildren(); scoreKey = '';
     pickup.hidden = true; attack.disabled = true;
-    for (const slot of slots) slot.disabled = true;
+    updateBelt({ slots: Array(readUnlockedSlots()).fill(null), selected: -1 }, true);
   }
   function apply(state, own) {
     const p = state.players.find(person => person.slot === own);
@@ -40,15 +43,10 @@ function makeMatchHud(room, hud) {
     attack.disabled = !active || state.phase !== 'playing';
     attack.classList.toggle('striking', !!p.attack);
     text(attackLabel, WEAPONS[p.weapon].action);
-    text(byId('stone-count'), '×' + p.stones);
+    updateBelt(p, !active || !!p.attack);
     pickup.hidden = !active || !!p.attack || !p.pickup;
-    if (p.pickup) text(pickupLabel, p.pickup === 'stone' ? '拾取石头' : '补充石头');
-    for (const slot of slots) {
-      const type = slot.dataset.command, available = type !== 'stone' || p.stones > 0;
-      slot.disabled = !active || !!p.attack || !available;
-      slot.classList.toggle('empty', !available);
-      slot.setAttribute('aria-pressed', String(p.weapon === type));
-    }
+    pickup.disabled = p.pickup === 'full';
+    if (p.pickup) text(pickupLabel, p.pickup === 'full' ? '武器栏已满' : p.pickup === 'refill' ? '补充石头' : '拾取' + WEAPONS[p.pickup].name);
     const ranked = [...state.players].sort((a, b) => b.score - a.score || a.slot - b.slot);
     const key = ranked.map(p => p.slot + '.' + p.score).join('-');
     if (key !== scoreKey) {
@@ -64,7 +62,7 @@ function makeMatchHud(room, hud) {
   return { apply, waiting };
 }
 
-export function makeOnlineSession({ scene, actor, createActor, resident, hud, room, resetInput }) {
+export function makeOnlineSession({ scene, actor, createActor, resident, hud, room, resetInput, look }) {
   const view = makeMatchView(scene, actor, createActor, resident, hud), board = makeMatchHud(room, hud);
   const errorBox = byId('match-error'), errorText = byId('match-error-text');
   let socket, own = 0, connected = false, full = false, lastSent = 0, lastX = 0, lastZ = 0;
@@ -78,6 +76,8 @@ export function makeOnlineSession({ scene, actor, createActor, resident, hud, ro
     const address = new URL('/arena', location.href);
     address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     address.searchParams.set('room', room);
+    address.searchParams.set('slots', String(readUnlockedSlots()));
+    if (look) address.searchParams.set('look', look);
     const previous = socket;
     socket = null;
     previous?.close();

@@ -3,81 +3,31 @@ import { START, GROUND, boundsOf, RESIDENT, RING_X } from './world.mjs';
 import { makeFootShadow } from './terrain.mjs';
 import { addEnvironment } from './scenery.mjs';
 import { loadActorFactory, makeActor } from './actor.mjs';
-import { makeCombat } from './combat.mjs';
-import { WEAPONS } from './weapons.mjs';
+import { makePracticeSession } from './practice-session.mjs';
+import { CAMPAIGN, campaignStage } from './campaign.mjs';
 import { makeInput } from './input.mjs';
 import { makeFrameLoop } from './frame-loop.mjs';
 import { makeMinimap } from './minimap.mjs';
-import { makeResident } from './resident.mjs';
 import { makeOnlineSession } from './match-client.mjs';
 import { makeRingSession } from './ring-session.mjs';
 import { setupInvite } from './match-invite.mjs';
-import { gameRoute, menuURL, soloURL, setupMenu, setupPlayMenu } from './menu.mjs';
+import { gameRoute, menuURL, soloURL, campaignURL, setupMenu, setupPlayMenu } from './menu.mjs';
+import { readLook } from './appearance.mjs';
+import { setupWeaponGuide } from './weapon-guide.mjs';
+import { setupWardrobe } from './wardrobe.mjs';
+import { makeOutfitPreview } from './outfit-preview.mjs';
 
 const canvas = document.querySelector('#game'), status = document.querySelector('#status');
 
-function makeHud(hud, combat, interaction) {
-  const { weapons } = combat;
-  const slots = Array.from(hud.querySelectorAll('.slot'));
-  const attack = hud.querySelector('#attack'), pickup = hud.querySelector('#pickup');
-  const attackLabel = attack.querySelector('.label'), pickupLabel = pickup.querySelector('.label');
-  const count = hud.querySelector('#stone-count');
-  let lastNear, lastEquipped, lastStones, lastBranch, lastBusy;
-  return () => {
-    const busy = combat.busy, near = interaction.nearest();
-    const nearKey = near ? near.id + '/' + near.label : '';
-    if (nearKey !== lastNear) {
-      pickup.hidden = !near;
-      if (near) pickupLabel.textContent = near.label;
-      weapons.highlight(near?.weapon);
-      lastNear = nearKey;
-    }
-    const equipped = weapons.equipped, stones = weapons.count('stone'), branch = weapons.count('branch');
-    if (equipped === lastEquipped && stones === lastStones && branch === lastBranch && busy === lastBusy) return;
-    attack.classList.toggle('striking', busy);
-    attackLabel.textContent = WEAPONS[equipped].action;
-    count.textContent = '×' + stones;
-    for (const slot of slots) {
-      const kind = slot.dataset.command;
-      const available = kind === 'fist' || weapons.count(kind) > 0;
-      slot.disabled = busy || !available;
-      slot.classList.toggle('empty', !available);
-      slot.setAttribute('aria-pressed', String(kind === equipped));
-      const quantity = kind === 'stone' ? '，' + stones + ' 枚' : '';
-      slot.setAttribute('aria-label', WEAPONS[kind].name + quantity + (available ? '' : '，未持有'));
-    }
-    lastEquipped = equipped;
-    lastStones = stones;
-    lastBranch = branch;
-    lastBusy = busy;
-  };
+function decodeModel(element) {
+  return Uint8Array.from(atob(element.textContent.trim()), c => c.charCodeAt(0)).buffer;
 }
 
-function makePracticeSession({ scene, actor, resident, hud, resetInput }) {
-  const combat = makeCombat(scene, actor);
-  const interaction = makeResident(scene, actor, resident, combat, resetInput);
-  const drawHud = makeHud(hud, combat, interaction);
-  return {
-    player: combat.player, items: combat.weapons.items,
-    get blocked() { return interaction.blocked; },
-    step(intent, dt) {
-      for (const command of intent.commands) {
-        if (interaction.blocked) break;
-        if (command === 'pickup') interaction.interact();
-        else combat.act(command, intent);
-      }
-      if (interaction.blocked) return;
-      const steps = Math.max(1, Math.ceil(dt * 60));
-      for (let i = 0; i < steps; i++) combat.step(intent, dt / steps);
-    },
-    update(dt, camera, w, h) { interaction.update(interaction.blocked ? 0 : dt, camera, w, h); drawHud(); },
-  };
-}
-
-async function start(room, ring, botCount) {
+async function start(room, ring, stage) {
   const hud = document.querySelector('#hud');
   let session;
-  const loop = makeFrameLoop(() => document.hidden || menu.paused, advanceFrame);
+  const paused = () => menu.paused || session?.paused;
+  const loop = makeFrameLoop(() => document.hidden || paused(), advanceFrame);
   const menu = setupPlayMenu(!room, () => {
     if (room) input.reset();
     else {
@@ -107,7 +57,7 @@ async function start(room, ring, botCount) {
   sun.shadow.bias = -0.00016;
   scene.add(sun, sun.target);
   const playerCenter = new THREE.Vector3();
-  const { surfaces, water } = addEnvironment(scene, playerCenter, ring);
+  const { surfaces, water } = addEnvironment(scene, playerCenter, ring, !ring && !room);
   const bounds = boundsOf(surfaces);
   const updateShadow = ring ? null : makeFootShadow(scene,surfaces);
   if (ring) {
@@ -116,18 +66,21 @@ async function start(room, ring, botCount) {
   }
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const source = document.querySelector('#doll-bytes'), npcSource = document.getElementById('supply-actor-data');
-  function decode(element) {
-    return Uint8Array.from(atob(element.textContent.trim()), c => c.charCodeAt(0)).buffer;
-  }
-  const [createActor, resident] = await Promise.all([loadActorFactory(decode(source)), ring ? null : makeActor(decode(npcSource), RESIDENT.name)]);
+  const [createActor, resident] = await Promise.all([loadActorFactory(decodeModel(source)), room ? makeActor(decodeModel(npcSource), RESIDENT.name) : null]);
   const actor = createActor('YS');
   source.remove();
   npcSource.remove();
   if (!ring) scene.add(actor.root);
   const createSession = room ? makeOnlineSession : ring ? makeRingSession : makePracticeSession;
-  session = createSession({ scene, actor, createActor, resident, hud, room, calm, botCount, resetInput: input.reset });
+  session = createSession({ scene, actor, createActor, resident, hud, room, calm, stage, look: readLook(),
+    resetInput: input.reset, resetTime: loop.resetTime, onStageChange(nextStage) {
+      describeBout(nextStage);
+      const url = campaignURL(location.href, nextStage.number);
+      try { history.replaceState(null, '', url.href); }
+      catch { location.replace(url.href); }
+    } });
   const { player } = session;
-  const minimap = makeMinimap(hud.querySelector('#map'), surfaces, ring);
+  const minimap = makeMinimap(hud.querySelector('#map'), surfaces, ring, Boolean(room));
   const aim = new THREE.Vector3(START.x, GROUND + 0.47, START.z * 0.17);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 95);
   const cameraTarget = new THREE.Vector3();
@@ -150,7 +103,7 @@ async function start(room, ring, botCount) {
     frameSize(ring ? session.frameCamera(aim,aspect) : Math.max(10.4,7.5/aspect));
     placeCamera();
     renderer.setSize(w, h, false);
-    if (menu.paused) renderer.render(scene, camera);
+    if (paused()) renderer.render(scene, camera);
   }
   resize();
   new ResizeObserver(resize).observe(canvas);
@@ -201,40 +154,56 @@ async function start(room, ring, botCount) {
   canvas.addEventListener('webglcontextrestored', () => {
     loop.resetTime();
     status.hidden = true;
-    if (menu.paused) renderer.render(scene, camera);
+    if (paused()) renderer.render(scene, camera);
     renderer.setAnimationLoop(loop.frame);
   });
   renderer.setAnimationLoop(loop.frame);
 }
+function setModeName(name) {
+  document.title = 'YS BRAWL · ' + name;
+  document.getElementById('play-mode').textContent = name;
+  canvas.setAttribute('aria-label', name);
+}
+
+function describeBout(stage) {
+  setModeName('战役 · 第 ' + stage.number + ' / ' + CAMPAIGN.length + ' 关 · ' + stage.name);
+  const vehicleHelp = stage.vehicles.length ? '靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。' : '';
+  document.getElementById('instructions').textContent = '将所有对手打下浮台获胜。WASD 或方向键移动，空格跳台。J 攻击，K 重推。E 拾取地面物品，1、2、3 选择已解锁的栏位，再按一次收起。L 朝面前抛出手中物品。重击和猛烈碰撞更容易击落武器。通关第 2、4 关各解锁一格。拿到饮料后长按 J 五秒获得强化。' +
+    vehicleHelp + '按 Esc 暂停或继续。';
+}
+
 const route = gameRoute(location.href);
 if (route.mode === 'menu') {
   setupMenu(location.href);
+  setupWeaponGuide();
+  setupWardrobe(canvas => makeOutfitPreview(canvas, () => makeActor(decodeModel(document.getElementById('doll-bytes')))));
 } else {
-  const ring = route.area === 'ring';
-  const botCount = new URL(location.href).searchParams.get('bots');
-  const modeName = ring ? '单人 · 浮台擂台' : route.area === 'dock' ? '单人 · 码头练习' : '联机对战';
-  document.title = 'YS Survivor · ' + modeName;
+  const stage = route.area === 'campaign' ? campaignStage(route.level) : null;
+  const ring = Boolean(stage);
   document.getElementById('title-menu').hidden = true;
   document.getElementById('play-header').hidden = false;
-  document.getElementById('play-mode').textContent = modeName;
   if (route.mode === 'solo') {
     const area = document.getElementById('solo-area-link');
-    const destination = soloURL(location.href, botCount, ring ? 'dock' : 'ring');
-    area.hidden = false; area.href = destination.href;
-    area.textContent = ring ? '码头练习' : '进入擂台';
+    area.hidden = false;
+    area.href = (ring ? soloURL(location.href, 0, 'dock') : campaignURL(location.href)).href;
+    area.textContent = ring ? '去练习' : '进入战役';
     if (ring) {
-      status.textContent = '正在进入浮台擂台…';
-      document.getElementById('bout-practice').href = destination.href;
-      canvas.setAttribute('aria-label','浮台擂台');
-      document.getElementById('instructions').textContent = '将全部陪练打下浮台获胜。WASD 或方向键移动，朝跳台按空格起跳。J 攻击，站稳时按 K 重推，推空后需要收招。1、2、3 切换武器。E 拾取，拿到功能饮料后长按 J 五秒获得强化。靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
+      describeBout(stage);
+      const exit = document.getElementById('bout-practice');
+      exit.href = menuURL(location.href).href;
+      exit.textContent = '返回主菜单';
+    } else {
+      setModeName('练习模式');
+      document.getElementById('instructions').textContent = '靠近并面向练习假人，按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。E 拾取地上武器，数字键选择栏位，再按一次收起，L 抛出。按 Esc 暂停。';
     }
+  } else {
+    setModeName('联机对战');
+    document.getElementById('instructions').textContent += '按 Esc 打开对局菜单。';
   }
-  document.getElementById('instructions').textContent += route.mode === 'solo'
-    ? '按 Esc 打开菜单并暂停，再按一次继续。' : '按 Esc 打开对局菜单。';
   for (const link of document.querySelectorAll('[data-menu-link]')) link.href = menuURL(location.href).href;
   canvas.hidden = false;
   status.hidden = false;
-  start(route.room,ring,botCount).catch(error => {
+  start(route.room, ring, stage).catch(error => {
     console.error(error);
     status.textContent = '场景未能加载。请使用支持 WebGL 2 的浏览器，并启用硬件加速后重新打开。';
     status.hidden = false;

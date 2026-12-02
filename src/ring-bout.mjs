@@ -1,5 +1,9 @@
-import { Body, Sphere, Vec3 } from 'cannon-es';
-import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, floorAt, sparringCount } from './world.mjs';
+import { Body, Box, Sphere, Vec3 } from 'cannon-es';
+import { BOUT_SURFACES, JUMP_ISLAND, RING_DECK, RING_X, RING_Z, floorAt, safeDrop, sparringCount } from './world.mjs';
+import { disarmChance, IMPACT_COOLDOWN, TOSS_SPEED, TOSS_LIFT, isWeapon } from './inventory.mjs';
+import { advanceBolts, fireBolt, stickBolt } from './bolts.mjs';
+import { CROSSBOW_FIRE_RATE_SCALE, WEAPONS } from './match-rules.mjs';
+import { stageCapacity } from './campaign.mjs';
 import { DrinkDrops } from './energy.mjs';
 import { Wheelchair } from './wheelchair.mjs';
 import { CargoNavigation } from './cargo-navigation.mjs';
@@ -7,21 +11,25 @@ import {
   FLOOR_GROUP,
   FIGHTER_GROUPS,
   PLAYER_GROUP,
-  ROCK_GROUP,
+  THROWN_GROUP,
   STEP,
   STRIKES,
   Puppet,
   impact,
   makeRingWorld,
-  strikeContact,
+  strikeContact, sweepParts,
 } from './ring-physics.mjs';
 
+const up = new Vec3(0, 1, 0);
 const STILL = { x: 0, z: 0, commands: [] };
 const between = (n, a, b) => Math.max(a, Math.min(n, b));
 const dropLine = RING_DECK.y - 0.46;
 
+function margin(bank, x, z) {
+  return Math.min(x - bank.x0, bank.x1 - x, z - bank.z0, bank.z1 - z);
+}
 export function edgeDistance(x, z) {
-  return Math.min(x - RING_DECK.x0, RING_DECK.x1 - x, z - RING_DECK.z0, RING_DECK.z1 - z);
+  return Math.max(margin(RING_DECK, x, z), margin(JUMP_ISLAND, x, z));
 }
 
 class SparringAI {
@@ -33,7 +41,7 @@ class SparringAI {
     this.turn = 0;
     this.navigation = new CargoNavigation();
   }
-  think(bot, foe, dt, supplies, allies = []) {
+  think(bot, foe, dt, supplies, allies = [], weapons = null) {
     this.time += dt;
     this.wait -= dt;
     const p = bot.core.position,
@@ -47,6 +55,25 @@ class SparringAI {
       nz = dz / d;
     const climb = this.navigation.approach(bot, foe);
     if (climb) return climb;
+    const bank = p.x >= JUMP_ISLAND.x0 ? JUMP_ISLAND : RING_DECK;
+    if (weapons && !bot.locked && !bot.inventory.slots.some(isWeapon) && d > 1.75) {
+      let best = Math.min(4.2, d + 0.5), goal;
+      for (const item of weapons) {
+        if (!isWeapon(item.kind) || margin(bank, item.x, item.z) < 0 || Math.abs(item.y - bot.player.y) > 0.4) continue;
+        const range = Math.hypot(item.x - p.x, item.z - p.z);
+        if (range < best) { best = range; goal = item; }
+      }
+      if (goal) return { x: (goal.x - p.x) / (best || 1), z: (goal.z - p.z) / (best || 1),
+        commands: best < 1.12 ? ['pickup'] : [] };
+    }
+    if (weapons && bot.inventory.slots.includes('crossbow') && !bot.locked && this.wait <= 0 && d > 1.65 && d < 11.5) {
+      this.wait = 1.03 / CROSSBOW_FIRE_RATE_SCALE;
+      return { x: 0, z: 0, facing: Math.atan2(dx, dz), commands: ['crossbow', 'tap'] };
+    }
+    if (weapons && bot.stones && !bot.locked && this.wait <= 0 && d > 2.1 && d < 5.6 && Math.abs(q.y - p.y) < 1) {
+      this.wait = 1.1;
+      return { x: 0, z: 0, facing: Math.atan2(dx, dz), commands: ['stone', 'tap'] };
+    }
     if (bot.hasDrink && d > 4.3 && (bot.drinking || !bot.boostLeft)) {
       return {
         x: 0,
@@ -96,10 +123,10 @@ class SparringAI {
     z /= length;
     const predictedX = p.x + bot.core.velocity.x * 0.18,
       predictedZ = p.z + bot.core.velocity.z * 0.18;
-    if (predictedX < RING_DECK.x0 + 0.82) x = Math.max(0.75, x);
-    else if (predictedX > RING_DECK.x1 - 0.82) x = Math.min(-0.75, x);
-    if (predictedZ < RING_DECK.z0 + 0.82) z = Math.max(0.75, z);
-    else if (predictedZ > RING_DECK.z1 - 0.82) z = Math.min(-0.75, z);
+    if (predictedX < bank.x0 + 0.82) x = Math.max(0.75, x);
+    else if (predictedX > bank.x1 - 0.82) x = Math.min(-0.75, x);
+    if (predictedZ < bank.z0 + 0.82) z = Math.max(0.75, z);
+    else if (predictedZ > bank.z1 - 0.82) z = Math.min(-0.75, z);
     const commands = [];
     const nextFloor = floorAt(p.x + x * 0.82, p.z + z * 0.82, BOUT_SURFACES);
     if (bot.grounded && nextFloor > bot.player.y + 0.34) {
@@ -115,7 +142,8 @@ class SparringAI {
       this.turn++;
       const push = bot.canHeavy && (threatened || punish || this.turn % 3 === 0) && d < 1.38;
       if (push) commands.push('heavy');
-      else if (punish || this.turn % 3 === 0) commands.push('branch', 'tap');
+      else if (bot.inventory.slots.includes('shovel')) commands.push('shovel', 'tap');
+      else if (bot.hasBranch && (weapons || punish || this.turn % 3 === 0)) commands.push('branch', 'tap');
       else commands.push('fist', 'tap');
       this.wait = push ? 1.08 : 0.54 + 0.10 * Math.sin(this.time * 2 + this.slot);
     }
@@ -124,27 +152,36 @@ class SparringAI {
 }
 
 export class RingBout {
-  constructor(random = Math.random, botCount = 1) {
+  constructor(random = Math.random, botCount = 1, stage = null, unlockedSlots = 1) {
     this.random = random;
-    this.botCount = sparringCount(botCount);
+    this.unlockedSlots = unlockedSlots;
+    this.nextBolt = 1;
+    this.stage = stage;
+    this.botCount = stage?.number ?? sparringCount(botCount);
     this.reset();
   }
   get bot() { return this.bots[0]; }
   get brain() { return this.bot.brain; }
-  reset() {
+  reset(stage = this.stage) {
+    this.stage = stage;
+    if (stage) this.botCount = stage.number;
     const { world, deck } = makeRingWorld();
     this.world = world;
     this.deck = deck;
-    this.you = new Puppet(world, -1);
+    const capacity = stageCapacity(stage?.number ?? 1);
+    this.you = new Puppet(world, -1, 0, Math.max(capacity, this.unlockedSlots));
     this.bots = Array.from({ length: this.botCount }, (_, slot) => {
-      const bot = new Puppet(world, 1, slot);
+      const bot = new Puppet(world, 1, slot, capacity);
       bot.brain = new SparringAI(slot);
       return bot;
     });
     this.activeBots = [...this.bots];
     this.drinks = new DrinkDrops(this.you.player, this.random);
-    this.chair = new Wheelchair(world);
-    this.rocks = [];
+    this.groundWeapons = [...(this.stage?.weapons ?? [])];
+    const parking = this.stage?.vehicles.find(v => v.kind === 'wheelchair');
+    this.chair = !this.stage || parking ? new Wheelchair(world, parking) : null;
+    this.projectiles = [];
+    this.bolts = [];
     this.hits = [];
     this.pending = [];
     this.phase = 'ready';
@@ -163,126 +200,169 @@ export class RingBout {
       this.tick({ x: input.x, z: input.z, attackHeld: input.attackHeld, dashHeld: input.dashHeld, commands });
     }
   }
-  nearestStone(fighter) {
-    let nearest = null,
-      best = 1.42;
-    for (const rock of this.rocks) {
-      if (!rock.landed || rock.body.position.y < RING_DECK.y - 0.12) continue;
-      const p = rock.body.position,
-        q = fighter.player;
-      const distance = Math.hypot(p.x - q.x, p.y - 0.16 - q.y, p.z - q.z);
-      if (distance < best) {
-        best = distance;
-        nearest = rock;
-      }
+  nearestPickup(fighter, includeFull = false) {
+    const feet = fighter.player, room = includeFull || !fighter.inventory.full;
+    let nearest = null, best = 1.4;
+    function consider(kind, item, position, source) {
+      if (kind === 'drink' ? fighter.hasDrink : !room) return;
+      if (Math.abs(feet.y - position.y) > 0.65) return;
+      const d = Math.hypot(feet.x - position.x, feet.z - position.z);
+      if (d < best) { best = d; nearest = { kind, item, source }; }
+    }
+    const can = this.drinks.nearest(fighter);
+    if (can) consider('drink', can, can, 'can');
+    for (const item of this.groundWeapons) consider(item.kind, item, item, 'ground');
+    for (const item of this.projectiles) {
+      if (item.landed) consider(item.kind, item, item.body.position, 'projectile');
     }
     return nearest;
-  }
-  nearestPickup(fighter) {
-    const can = this.drinks.nearest(fighter),
-      rock = this.nearestStone(fighter);
-    const p = fighter.player;
-    if (
-      can &&
-      (!rock ||
-        Math.hypot(can.x - p.x, can.z - p.z) <=
-          Math.hypot(rock.body.position.x - p.x, rock.body.position.z - p.z))
-    )
-      return { kind: 'drink', item: can };
-    return rock ? { kind: 'stone', item: rock } : null;
   }
   pickUp(fighter) {
     if (fighter.locked || fighter.out) return;
     const pickup = this.nearestPickup(fighter);
     if (!pickup) return;
-    if (pickup.kind === 'drink') {
-      this.drinks.take(fighter, pickup.item);
-      return;
+    if (pickup.source === 'can') { this.drinks.take(fighter, pickup.item); return; }
+    if (!fighter.inventory.take(pickup.kind)) return;
+    if (pickup.source === 'ground') this.groundWeapons = this.groundWeapons.filter(item => item !== pickup.item);
+    else {
+      this.world.removeBody(pickup.item.body);
+      this.projectiles.splice(this.projectiles.indexOf(pickup.item), 1);
     }
-    const rock = pickup.item;
-    this.world.removeBody(rock.body);
-    this.rocks.splice(this.rocks.indexOf(rock), 1);
-    fighter.stones++;
-    fighter.weapon = 'stone';
+  }
+  launch(fighter, kind, heading, speed, lift, damaging) {
+    const box = WEAPONS[kind]?.toss?.box, nx = Math.sin(heading), nz = Math.cos(heading);
+    const enemies = fighter === this.you ? FIGHTER_GROUPS & ~PLAYER_GROUP : PLAYER_GROUP;
+    const body = new Body({
+      mass: kind === 'shovel' ? 0.86 : box ? 0.48 : 0.67,
+      shape: box ? new Box(new Vec3(...box)) : new Sphere(0.155),
+      linearDamping: 0.24, angularDamping: 0.35, collisionFilterGroup: THROWN_GROUP,
+      collisionFilterMask: FLOOR_GROUP | (damaging ? enemies : 0),
+    });
+    body.position.set(fighter.hand.x + nx * 0.2, fighter.hand.y + 0.07, fighter.hand.z + nz * 0.2);
+    body.quaternion.setFromAxisAngle(up, heading);
+    body.previousPosition.copy(body.position); body.previousQuaternion.copy(body.quaternion);
+    body.velocity.set(nx * speed + 0.45 * fighter.core.velocity.x, lift + 0.25 * fighter.core.velocity.y,
+      nz * speed + 0.45 * fighter.core.velocity.z);
+    body.angularVelocity.set(nz * 9, box ? 5 : 2, -nx * 9);
+    this.world.addBody(body);
+    this.projectiles.push({ kind, body, owner: fighter, power: fighter.attack?.power ?? fighter.attackPower,
+      incoming: body.velocity.clone(), spent: !damaging, landed: false });
+  }
+  shoot(fighter) {
+    if (fighter.weapon !== 'crossbow') return;
+    const targets = fighter === this.you ? this.activeBots.map(bot => bot.player) : [this.you.player];
+    this.bolts.push(fireBolt(this.nextBolt++, fighter, fighter.player, fighter.heading, targets, fighter.attackPower, this.random));
+  }
+  stepBolts() {
+    advanceBolts(this.bolts, STEP, BOUT_SURFACES, (bolt, end) => {
+      let first = null;
+      for (const target of bolt.owner === this.you ? this.activeBots : [this.you]) {
+        if (target.out) continue;
+        const hit = sweepParts(target, bolt, end, 0.045);
+        if (hit && (!first || hit.fraction < first.fraction)) first = { ...hit, target };
+      }
+      return first;
+    }, (bolt, hit) => {
+      const incoming = new Vec3(bolt.vx, bolt.vy, bolt.vz);
+      const p = hit.body.pointToLocalFrame(hit.point), d = hit.body.vectorToLocalFrame(incoming);
+      const multiplier = stickBolt(hit.target.bolts, bolt.id, { part: hit.part, x: p.x, y: p.y, z: p.z, dx: d.x, dy: d.y, dz: d.z });
+      this.registerHit(bolt.owner, hit.target, 'bolt', hit, incoming, false, bolt.power, multiplier);
+    });
   }
   throwStone(fighter) {
-    if (!fighter.stones) return;
-    const body = new Body({
-      mass: 0.67,
-      shape: new Sphere(0.155),
-      linearDamping: 0.24,
-      angularDamping: 0.35,
-      collisionFilterGroup: ROCK_GROUP,
-      collisionFilterMask: FLOOR_GROUP | (fighter === this.you ? FIGHTER_GROUPS & ~PLAYER_GROUP : PLAYER_GROUP),
-    });
-    const nx = Math.sin(fighter.heading),
-      nz = Math.cos(fighter.heading);
-    body.position.set(fighter.hand.x + nx * 0.2, fighter.hand.y + 0.07, fighter.hand.z + nz * 0.2);
-    body.previousPosition.copy(body.position);
-    body.velocity.set(
-      nx * 9.6 + 0.45 * fighter.core.velocity.x,
-      2.45 + 0.25 * fighter.core.velocity.y,
-      nz * 9.6 + 0.45 * fighter.core.velocity.z,
-    );
-    body.angularVelocity.set(nz * 9, 2, -nx * 9);
-    this.world.addBody(body);
-    this.rocks.push({
-      body,
-      owner: fighter,
-      power: fighter.attack?.power ?? fighter.attackPower,
-      incoming: body.velocity.clone(),
-      spent: false,
-      landed: false,
-    });
-    if (--fighter.stones === 0) fighter.weapon = 'fist';
+    if (fighter.weapon !== 'stone') return;
+    this.launch(fighter, fighter.inventory.release(), fighter.heading, 9.6, 2.45, true);
   }
-
-  registerHit(source, target, kind, contact, direction, airborne = false, power = source.attackPower) {
-    impact(target, source, kind, contact, direction, airborne, power);
+  discard(fighter, intent) {
+    if (fighter.locked || fighter.out) return;
+    let kind;
+    if (fighter.hasDrink && (fighter.drinking || fighter.weapon === 'fist')) {
+      fighter.stopDrinking(); fighter.hasDrink = false; kind = 'drink';
+    } else kind = fighter.inventory.release();
+    if (!kind) return;
+    const heading = intent.x || intent.z ? Math.atan2(intent.x, intent.z) : fighter.heading;
+    this.launch(fighter, kind, heading, TOSS_SPEED, TOSS_LIFT, isWeapon(kind));
+  }
+  tryDisarm(fighter, damage, impulse, dx, dz) {
+    if (fighter.weapon === 'fist' || fighter.out || fighter.drinking || (damage === 0 && fighter.disarmCooldown > 0)) return;
+    fighter.disarmCooldown = IMPACT_COOLDOWN;
+    if (this.random() >= disarmChance(damage, impulse)) return;
+    fighter.attack = null;
+    const heading = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : fighter.heading;
+    this.launch(fighter, fighter.inventory.release(true), heading, Math.min(4.8, 1.6 + impulse * 0.036), 2.35, false);
+  }
+  registerHit(source, target, kind, contact, direction, airborne = false, power = source.attackPower, knockback = 1) {
+    const impulse = impact(target, source, kind, contact, direction, airborne, power * knockback);
+    this.tryDisarm(target, STRIKES[kind].damage * power, impulse, direction.x, direction.z);
     this.hits.push({ kind, point: contact.point.clone(), part: contact.part, onPlayer: target === this.you });
     this.pause = Math.max(this.pause, kind === 'heavy' ? 0.05 : kind === 'branch' ? 0.028 : 0.017);
   }
-  stoneContacts() {
-    for (const rock of this.rocks) {
+  collisionDrops(fighters) {
+    for (const f of fighters) {
+      if (f.weapon === 'fist' || f.disarmCooldown > 0) continue;
+      let strongest = 0, dx = 0, dz = 0;
       for (const c of this.world.contacts) {
-        if (c.bi !== rock.body && c.bj !== rock.body) continue;
-        const other = c.bi === rock.body ? c.bj : c.bi;
+        const first = c.bi.collisionFilterGroup === f.group;
+        if (!first && c.bj.collisionFilterGroup !== f.group) continue;
+        const other = first ? c.bj : c.bi;
+        if (other.collisionFilterGroup === THROWN_GROUP) continue; // Projectiles resolve their attack once.
+        const sign = first ? 1 : -1, n = c.ni;
+        const v = f.incomingVelocity;
+        const relative = fighters.find(peer => peer.group === other.collisionFilterGroup)?.incomingVelocity ?? other.velocity;
+        const speed = ((v.x - relative.x) * n.x + (v.y - relative.y) * n.y + (v.z - relative.z) * n.z) * sign;
+        if (speed < (Math.abs(n.y) > 0.7 ? 9.5 : 5.5)) continue;
+        const impulse = Math.min(speed * f.core.mass, Math.abs(c.multiplier) * STEP);
+        if (impulse > strongest) { strongest = impulse; dx = -sign * n.x; dz = -sign * n.z; }
+      }
+      if (strongest > 8) this.tryDisarm(f, 0, strongest, dx, dz);
+    }
+  }
+  projectileContacts() {
+    for (const item of this.projectiles) {
+      for (const c of this.world.contacts) {
+        if (c.bi !== item.body && c.bj !== item.body) continue;
+        const other = c.bi === item.body ? c.bj : c.bi;
         if (other === this.deck) {
-          rock.spent = true;
-          if ((c.bi === this.deck ? c.ni.y : -c.ni.y) > 0.52) rock.landed = true;
+          item.spent = true;
+          if ((c.bi === this.deck ? c.ni.y : -c.ni.y) > 0.52) item.landed = true;
           continue;
         }
-        if (rock.spent) continue;
-        const defender = rock.owner === this.you
+        if (item.spent) continue;
+        const defender = item.owner === this.you
           ? this.activeBots.find(bot => bot.group === other.collisionFilterGroup)
           : other.collisionFilterGroup === PLAYER_GROUP ? this.you : null;
         if (!defender || defender.out) continue;
-        rock.spent = true;
+        item.spent = true;
         if (this.phase !== 'fight') continue;
         const point = other.position.vadd(other === c.bi ? c.ri : c.rj);
         const part = Object.keys(defender.parts).find((key) => defender.parts[key] === other);
         this.registerHit(
-          rock.owner,
+          item.owner,
           defender,
-          'stone',
+          WEAPONS[item.kind].toss.strike,
           { body: other, point, part },
-          rock.incoming,
+          item.incoming,
           false,
-          rock.power,
+          item.power,
         );
       }
     }
-    for (let i = this.rocks.length - 1; i >= 0; i--) {
-      if (this.rocks[i].body.position.y > RING_DECK.y - 2.8) continue;
-      this.world.removeBody(this.rocks[i].body);
-      this.rocks.splice(i, 1);
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const item = this.projectiles[i], p = item.body.position;
+      if (p.y > RING_DECK.y - 2.8 && !(item.kind === 'drink' && item.landed)) continue;
+      const spot = safeDrop({ x: p.x, z: p.z }, 0.45, BOUT_SURFACES);
+      const drop = { ...spot, y: floorAt(spot.x, spot.z, BOUT_SURFACES) };
+      if (item.kind === 'drink') this.drinks.cans.push(drop);
+      else this.groundWeapons = [...this.groundWeapons, { kind: item.kind, ...drop }];
+      this.world.removeBody(item.body);
+      this.projectiles.splice(i, 1);
     }
   }
   checkRingOut(fighters, previous) {
     let playerCrossing = Infinity, lastBotCrossing = -Infinity;
     for (let i = 0; i < fighters.length; i++) {
       const f = fighters[i], p = f.core.position;
-      if (edgeDistance(p.x, p.z) >= 0 || p.y > dropLine) continue;
+      if (p.y > dropLine) continue;
       const crossing = between((previous[i] - dropLine) / Math.max(1e-6, previous[i] - p.y), 0, 1);
       f.out = true;
       if (f === this.you) {
@@ -317,20 +397,27 @@ export class RingBout {
     const fighters = [this.you, ...this.activeBots];
     const previous = fighters.map((f) => f.core.position.y);
     // All brains observe the same pose and wind-up state for this physics step.
+    let weapons = this.stage ? this.groundWeapons : null;
+    if (weapons && this.projectiles.length) {
+      weapons = weapons.concat(this.projectiles.filter(item => item.landed && isWeapon(item.kind)).map(item =>
+        ({ kind: item.kind, x: item.body.position.x, y: item.body.position.y - 0.1, z: item.body.position.z })));
+    }
     const intents = fighters.map(f => !active ? STILL : f === this.you ? input :
-      f.brain.think(f, this.you, STEP, this.drinks, this.activeBots));
+      f.brain.think(f, this.you, STEP, this.drinks, this.activeBots, weapons));
     for (let i = 0; i < fighters.length; i++) {
       const f = fighters[i], intent = intents[i];
       for (const cmd of intent.commands) {
         if (cmd === 'pickup') this.pickUp(f);
-        else if (cmd === 'ride' && f === this.you) this.chair.toggle(f, this.activeBots);
+        else if (cmd === 'discard') this.discard(f, intent);
+        else if (cmd === 'ride' && f === this.you) this.chair?.toggle(f, this.activeBots);
         else f.command(cmd, intent);
       }
       if (active) f.drinkStep(intent.attackHeld, STEP);
-      if (f === this.you) this.chair.drive(intent, STEP);
+      if (f === this.you) this.chair?.drive(intent, STEP);
       f.drive(intent, STEP);
+      f.incomingVelocity.copy(f.core.velocity);
     }
-    for (const rock of this.rocks) rock.incoming.copy(rock.body.velocity);
+    for (const item of this.projectiles) item.incoming.copy(item.body.velocity);
     this.world.step(STEP);
     for (const f of fighters) {
       f.grounded = this.world.contacts.some(
@@ -340,7 +427,7 @@ export class RingBout {
       );
       f.readPose();
     }
-    const rams = this.chair.contacts(this.deck, this.activeBots);
+    const rams = this.chair?.contacts(this.deck, this.activeBots) ?? [];
     if (this.you.seated) this.you.grounded = this.chair.grounded;
     if (active && rams.length) {
       const a = this.chair.heading,
@@ -355,9 +442,10 @@ export class RingBout {
       if (!active || !attack) continue;
       const profile = STRIKES[attack.kind],
         t = attack.age / profile.time;
-      if (attack.kind === 'stone') {
+      if (attack.kind === 'stone' || attack.kind === 'crossbow') {
         if (!attack.released && t >= profile.from) {
-          this.throwStone(f);
+          if (attack.kind === 'crossbow') this.shoot(f);
+          else this.throwStone(f);
           attack.released = true;
         }
       } else if (!attack.hit && t >= profile.from && t <= profile.to) {
@@ -384,8 +472,10 @@ export class RingBout {
       if (t >= 1) f.finishAttack();
     }
     for (const hit of hits) this.registerHit(...hit);
-    this.stoneContacts();
+    this.projectileContacts();
     if (active) {
+      if (this.bolts.length) this.stepBolts();
+      this.collisionDrops(fighters);
       this.drinks.tick(STEP);
       this.checkRingOut(fighters, previous);
     } else if ((this.timer -= STEP) <= 0 && this.phase === 'ready') {

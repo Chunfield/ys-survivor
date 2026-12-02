@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
 import { makeMover } from '../src/motion.mjs';
-import { makeResident } from '../src/resident.mjs';
-import { makeWeapons } from '../src/weapons.mjs';
-import { START, GROUND, RESIDENT, floorAt } from '../src/world.mjs';
+import { makeCombat } from '../src/combat.mjs';
+import { makePracticePartners } from '../src/practice.mjs';
+import { START, GROUND, RESIDENT, PRACTICE_SURFACES, floorAt } from '../src/world.mjs';
 
 test('the cargo ramp and bridge are walkable, the open channel requires a jump', () => {
   const east = { x: 1, z: 0 }, north = { x: 0, z: -1 };
@@ -28,42 +28,96 @@ test('the cargo ramp and bridge are walkable, the open channel requires a jump',
   assert.deepEqual([falling.x, falling.y, falling.z], [START.x, GROUND, START.z]);
 });
 
-test('the dock interaction key picks up weapons and opens the resident dialog without a bag store', async t => {
-  class Element extends EventTarget {
-    showModal() { this.open = true; }
-    close() { this.open = false; this.dispatchEvent(new Event('close')); }
-    focus() {}
-  }
-  const elements = new Map(['resident-dialog', 'resident-speech', 'claim-stone', 'resident-leave', 'resident-label', 'ys-label']
-    .map(id => [id, new Element()]));
-  const oldDocument = globalThis.document;
-  globalThis.document = { getElementById: id => elements.get(id) ?? null };
-  t.after(() => {
-    if (oldDocument === undefined) delete globalThis.document;
-    else globalThis.document = oldDocument;
-  });
-  const scene = new THREE.Scene(), weapons = makeWeapons(scene, new THREE.Group());
-  const player = { ...START, y: GROUND };
-  const character = () => ({ root: new THREE.Group(), height: 1.95 });
-  const interaction = makeResident(scene, character(), character(), { player, weapons, busy: false }, () => {});
-  interaction.interact();
-  assert.equal(weapons.equipped, 'branch');
-  Object.assign(player, { x: RESIDENT.x + 0.6, z: RESIDENT.z + 0.5 });
-  interaction.interact();
-  assert.equal(interaction.blocked, true);
-  elements.get('claim-stone').dispatchEvent(new Event('click'));
-  await Promise.resolve();
-  assert.equal(weapons.count('stone'), 1);
-  assert.equal(weapons.hasReserve, false);
-  elements.get('resident-leave').dispatchEvent(new Event('click'));
-  assert.equal(interaction.blocked, false);
+const still = { x: 0, z: 0, commands: [] };
+
+test('free practice keeps the dummy, lets YS collect ground weapons and removes the supply NPC and its collider', () => {
+  const scene = new THREE.Scene(), actor = { root: new THREE.Group(), grip: new THREE.Group(), leftPalm: new THREE.Group(), tick() {} };
+  const combat = makeCombat(scene, actor);
+  assert.ok(scene.getObjectByName('Practice target'));
+  assert.ok(combat.weapons.items.every(item => item.state === 'ground'));
+  combat.act('pickup', still);
+  assert.equal(combat.weapons.equipped, 'branch');
+  Object.assign(combat.player, { x: RESIDENT.x, z: RESIDENT.z, y: GROUND });
+  combat.step(still, 1 / 60);
+  assert.equal(combat.player.x, RESIDENT.x); assert.equal(combat.player.z, RESIDENT.z);
+  assert.equal(scene.getObjectByName(RESIDENT.name), undefined);
+  assert.equal(floorAt(-9,-5.8), -Infinity);
+  assert.equal(floorAt(-9,-5.8,PRACTICE_SURFACES), GROUND);
 });
 
-test('the built dock page includes the weapon belt, both characters and the resident interaction', async () => {
+test('practice partners join and leave on demand, approach, attack and react to strikes', () => {
+  let created = 0, hits = 0;
+  const partners = makePracticePartners(() => {
+    created++;
+    return { root: new THREE.Group(), height: 1.95, tick() {} };
+  });
+  partners.setCount(5);
+  assert.equal(partners.active.length, 5);
+  const first = partners.active[0];
+  partners.setCount(0);
+  assert.ok(!first.visual.root.visible);
+  partners.setCount(1);
+  assert.equal(created, 5);
+  assert.equal(partners.active[0], first);
+  for (let i = 0; i < 360; i++) partners.step({ ...START, y: GROUND }, () => hits++, 1/60);
+  assert.ok(hits > 0);
+  const p = first.player, hand = { x: p.x, y: p.y + 1, z: p.z };
+  assert.ok(partners.hit(hand, hand, 0.12, 1, 0, 'branch'));
+  const x = p.x;
+  partners.step({ ...START, y: GROUND }, () => {}, 1/60);
+  assert.ok(p.x > x && first.stagger > 0);
+  partners.setCount(0);
+  assert.equal(partners.hit(hand, hand, 0.12, 1, 0, 'stone'), false);
+});
+
+test('the built page includes the weapon belt and live practice setting', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /aria-label="武器物品栏"/);
-  for (const id of ['doll-bytes', 'supply-actor-data', 'resident-dialog', 'claim-stone']) {
-    assert.ok(html.includes('id="' + id + '"'));
+  const belt = html.match(/<div class="belt"[^>]*>([\s\S]*?)<\/div>/)[1];
+  const emptySlots = [...belt.matchAll(/<button[^>]+class="slot empty"[^>]+data-command="(\w+)"[^>]*>([\s\S]*?)<\/button>/g)];
+  assert.deepEqual(emptySlots.map(([, kind]) => kind), ['slot1', 'slot2', 'slot3']);
+  assert.deepEqual(emptySlots.map(([button]) => button.split('>')[0].includes(' hidden')), [false, true, true]);
+  assert.match(html, /data-command="discard" aria-keyshortcuts="L"/);
+  assert.match(html, /\.slot\.empty\s*>\s*\*\s*\{\s*display:\s*none/);
+  for (const [, , content] of emptySlots) {
+    assert.equal(content.replace(/<span\b[^>]*>[^<]*<\/span>/g, '').trim(), '', 'no visible text outside the hidden slot contents');
   }
-  assert.doesNotMatch(html, /id="bag-(?:opener|panel)"/);
+  for (const id of ['doll-bytes', 'supply-actor-data', 'sparring-dialog', 'practice-label']) assert.ok(html.includes('id="' + id + '"'));
+  const pauseMenu = html.match(/<dialog id="play-menu"[^>]*>([\s\S]*?)<\/dialog>/)[1];
+  assert.doesNotMatch(pauseMenu, /陪练/);
+  assert.match(html, /id="pickup" data-command="pickup" aria-keyshortcuts="E"/);
+  assert.doesNotMatch(html, /id="(?:bag-opener|bag-panel|resident-dialog|claim-stone)"/);
+});
+
+test('practice throws either weapon, keeps reserve slots and lets the same item be picked up after a disarm', () => {
+  const scene = new THREE.Scene(), root = new THREE.Group(), grip = new THREE.Group(), leftPalm = new THREE.Group();
+  scene.add(root); root.add(grip, leftPalm);
+  grip.position.y = 1;
+  const actor = { root, grip, leftPalm, tick(p) { root.position.set(p.x, p.y, p.z); } };
+  const combat = makeCombat(scene, actor, null, 2, () => 0), { weapons } = combat;
+  const take = item => {
+    Object.assign(combat.player, { x: item.marker.position.x, z: item.marker.position.z, y: item.marker.position.y - 0.012 });
+    combat.step(still, 1 / 60);
+    combat.act('pickup', still);
+  };
+  const branch = weapons.items.find(item => item.kind === 'branch');
+  const stone = weapons.items.find(item => item.kind === 'stone');
+  take(branch); take(stone);
+  combat.act('slot1', still);
+  combat.act('discard', { x: 1, z: 0 });
+  assert.ok(branch.state === 'air' && branch.velocity.x > 6);
+  assert.deepEqual(weapons.inventory.slots, [null, 'stone']);
+  combat.act('slot2', still);
+  combat.act('discard', { x: -1, z: 0 });
+  assert.ok(stone.state === 'air' && stone.velocity.x < -6);
+  for (let i = 0; i < 140; i++) combat.step(still, 1 / 60);
+  assert.ok(branch.state === 'ground' && stone.state === 'ground');
+  take(stone); take(branch);
+  combat.shove(0, 1, 6);
+  assert.ok(branch.hit && branch.state === 'air');
+  assert.deepEqual(weapons.inventory.slots, ['stone', null]);
+  assert.equal(weapons.equipped, 'fist');
+  for (let i = 0; i < 140; i++) combat.step(still, 1 / 60);
+  take(branch);
+  assert.deepEqual(weapons.inventory.slots, ['stone', 'branch']);
 });

@@ -32,7 +32,7 @@ export async function startArenaServer({ host = '127.0.0.1', port = 4173 } = {})
     }
   }
   httpServer.on('upgrade', (req, socket, head) => {
-    let code;
+    let code, look, slots;
     try {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname !== '/arena') { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
@@ -40,13 +40,15 @@ export async function startArenaServer({ host = '127.0.0.1', port = 4173 } = {})
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return;
       }
       code = roomCode(url.searchParams.get('room'));
+      look = url.searchParams.get('look');
+      slots = url.searchParams.get('slots');
     } catch { /* invalid request */ }
     if (!code) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
-    sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws, code));
+    sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws, code, look, slots));
   });
-  sockets.on('connection', (ws, code) => {
+  sockets.on('connection', (ws, code, look, slots) => {
     const room = rooms.get(code) ?? { game: new Match(), peers: new Map() };
-    const slot = room.game.join();
+    const slot = room.game.join(look, slots);
     if (!slot) {
       send(ws, { type: 'error', code: 'full' });
       ws.close(4004, 'Room full'); return;

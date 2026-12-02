@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND, WATER, TARGET, DOCK_SURFACES, BOUT_SURFACES, RING_DECK, RING_X, CARGO_ROUTES, seededRandom } from './world.mjs';
+import { GROUND, WATER, TARGET, DOCK_SURFACES, PRACTICE_SURFACES, BOUT_SURFACES, RING_DECK, RING_X, CARGO_ROUTES, seededRandom } from './world.mjs';
 import { addTerrain } from './terrain.mjs';
 
 const up = new THREE.Vector3(0, 1, 0);
@@ -153,8 +153,8 @@ function cargoDetails(b, s) {
   }
 }
 
-function moorings(b) {
-  for (const s of DOCK_SURFACES) {
+function moorings(b, surfaces) {
+  for (const s of surfaces) {
     if (s.kind === 'container' || s.kind === 'crate') cargoDetails(b, s);
     if (s.kind !== 'jetty' && s.kind !== 'pier') continue;
     for (const x of [s.x0 + 0.18, s.x1 - 0.18]) for (const z of [s.z0 + 0.20, s.z1 - 0.20]) {
@@ -169,7 +169,7 @@ function moorings(b) {
     b.beam([x-0.08,y+0.19,z+0.076],[x-0.14,y+0.39,z-0.04],0.020,0x998775);
   }
   // Waterline and fenders on the front of the concrete quay.
-  for (const [left,right] of [[-7.35,-1.4],[1.65,4.20]]) {
+  for (const [left,right] of [[surfaces[0].x0,-1.4],[1.65,4.20]]) {
     b.put('box',(left+right)/2,GROUND-0.16,4.16,right-left,0.12,0.05,0xc9b583);
     for (let x = left+0.20; x < right; x += 0.69) b.put('box',x,GROUND-0.16,4.19,0.19,0.12,0.02,0x555e58);
   }
@@ -238,14 +238,14 @@ function warehouses(b) {
   }
 }
 
-export function addEnvironment(scene, playerCenter, inRing) {
-  const surfaces = inRing ? BOUT_SURFACES : DOCK_SURFACES;
+export function addEnvironment(scene, playerCenter, inRing, practice = false) {
+  const surfaces = inRing ? BOUT_SURFACES : practice ? PRACTICE_SURFACES : DOCK_SURFACES;
   const water = addTerrain(scene, surfaces);
   const b = new Batch(scene, playerCenter);
   if (inRing) {
     bargeFenders(b);
   } else {
-    moorings(b);
+    moorings(b, surfaces);
     harbourCrane(b);
     warehouses(b);
   }

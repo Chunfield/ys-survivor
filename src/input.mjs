@@ -8,9 +8,10 @@ const shortcuts = new Map([
   ['KeyK', 'heavy'],
   ['KeyE', 'pickup'],
   ['KeyF', 'ride'],
-  ['Digit1', 'fist'],
-  ['Digit2', 'branch'],
-  ['Digit3', 'stone'],
+  ['KeyL', 'discard'],
+  ['Digit1', 'slot1'],
+  ['Digit2', 'slot2'],
+  ['Digit3', 'slot3'],
 ]);
 
 export function makeInput(pad, buttons, suspended = () => false, ringControls = false) {

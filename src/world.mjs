@@ -19,8 +19,12 @@ export const DOCK_SURFACES = [
   deck('crate', -6.60, -5.10, 2.10, 3.40, 0.74, GROUND),
   deck('crate', 7.55, 9.10, -3.20, -1.72, 1.24, GROUND + 0.48),
 ];
-// The floating cargo deck is the entire PvE arena.
-export const RING_DECK = deck('arena', -32.85, -8.85, -8.2, 7.8, 0.19, WATER + 0.24);
+export const PRACTICE_SURFACES = [
+  { ...DOCK_SURFACES[0], x0: -9.45, z0: -6.45 },
+  ...DOCK_SURFACES.slice(1),
+];
+export const RING_DECK = deck('arena', -34.35, -7.35, -9.2, 8.8, 0.19, WATER + 0.24);
+export const JUMP_ISLAND = deck('pontoon', -5.65, -1.75, -2.35, 1.95, 0.29, WATER + 0.36);
 export const RING_X = (RING_DECK.x0 + RING_DECK.x1) / 2;
 export const RING_Z = (RING_DECK.z0 + RING_DECK.z1) / 2;
 export const RING_PAD = { x: 2.02, z: 1.28 };
@@ -35,6 +39,9 @@ export const SPARRING_PADS = [
 export function sparringCount(value) {
   const count = Number(value);
   return Number.isInteger(count) ? Math.max(1, Math.min(SPARRING_PADS.length, count)) : 1;
+}
+export function practiceCount(value) {
+  return value === 0 || value === '0' ? 0 : sparringCount(value);
 }
 // Offsets from the centre of the barge. Both routes start with a single jump
 // from the main deck, then cross a short gap to a taller cargo platform.
@@ -51,7 +58,7 @@ export const CARGO_ROUTES = [
     high: cargoTier('cargoHigh', -9.60, -4.90, 3.45, 6.70, 1.55),
   },
 ];
-export const BOUT_SURFACES = [RING_DECK, ...CARGO_ROUTES.flatMap(route => [route.step, route.high])];
+export const BOUT_SURFACES = [RING_DECK, ...CARGO_ROUTES.flatMap(route => [route.step, route.high]), JUMP_ISLAND];
 
 export function boundsOf(surfaces) {
   return {
@@ -112,18 +119,30 @@ export function seededRandom(seed) {
   };
 }
 
-// Test a swept hand, shaft or projectile against the padded post.
-export function touchesTarget(a, b, radius, target = TARGET, floor = GROUND) {
+// First intersection of a swept point with the upright hit cylinder.
+export function targetEntry(a, b, radius, target = TARGET, floor = GROUND) {
   const low = floor + 0.12 - radius, high = floor + target.height + radius;
-  if (Math.max(a.y, b.y) < low || Math.min(a.y, b.y) > high) return false;
+  const dy = b.y - a.y;
   let from = 0, to = 1;
-  if (a.y !== b.y) {
-    const t1 = (low - a.y) / (b.y - a.y), t2 = (high - a.y) / (b.y - a.y);
-    from = Math.max(0, Math.min(t1, t2));
-    to = Math.min(1, Math.max(t1, t2));
+  if (Math.abs(dy) < 1e-10) {
+    if (a.y < low || a.y > high) return Infinity;
+  } else {
+    const t0 = (low - a.y) / dy, t1 = (high - a.y) / dy;
+    from = Math.max(from, Math.min(t0, t1)); to = Math.min(to, Math.max(t0, t1));
   }
-  const dx = b.x - a.x, dz = b.z - a.z;
-  const nearest = ((target.x - a.x) * dx + (target.z - a.z) * dz) / (dx * dx + dz * dz || 1);
-  const t = Math.max(from, Math.min(to, nearest));
-  return Math.hypot(a.x + t * dx - target.x, a.z + t * dz - target.z) <= target.radius + radius;
+  const dx = b.x - a.x, dz = b.z - a.z, x = a.x - target.x, z = a.z - target.z;
+  const travel = dx * dx + dz * dz, outside = x * x + z * z - (target.radius + radius) ** 2;
+  if (travel < 1e-12) {
+    if (outside > 0) return Infinity;
+  } else {
+    const dot = x * dx + z * dz, disc = dot * dot - travel * outside;
+    if (disc < 0) return Infinity;
+    const root = Math.sqrt(disc);
+    from = Math.max(from, (-dot - root) / travel); to = Math.min(to, (-dot + root) / travel);
+  }
+  return from <= to ? from : Infinity;
+}
+
+export function touchesTarget(a, b, radius, target = TARGET, floor = GROUND) {
+  return Number.isFinite(targetEntry(a, b, radius, target, floor));
 }

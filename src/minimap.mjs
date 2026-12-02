@@ -1,6 +1,6 @@
 import { boundsOf, TARGET, RESIDENT } from './world.mjs';
 
-export function makeMinimap(canvas, surfaces, inRing) {
+export function makeMinimap(canvas, surfaces, inRing, showResident = false) {
   const W = 284, H = 212;
   const bounds = boundsOf(surfaces);
   const scale = Math.min((W - 24) / (bounds.right - bounds.left), (H - 24) / (bounds.front - bounds.back));
@@ -10,7 +10,7 @@ export function makeMinimap(canvas, surfaces, inRing) {
   base.width = canvas.width = W; base.height = canvas.height = H;
   const ctx = base.getContext('2d');
   ctx.fillStyle = '#3a666e'; ctx.fillRect(0,0,W,H);
-  const colors = { quay:'#9aa69c', jetty:'#b19877', pier:'#b19877', bridge:'#d4bb85', container:'#be795a', ramp:'#829691', crate:'#caa878', arena:'#668d84', cargoStep:'#8ab4b4', cargoHigh:'#d5a571' };
+  const colors = { quay:'#9aa69c', jetty:'#b19877', pier:'#b19877', bridge:'#d4bb85', container:'#be795a', ramp:'#829691', crate:'#caa878', arena:'#668d84', cargoStep:'#8ab4b4', cargoHigh:'#d5a571', pontoon:'#acba96' };
   for (const s of surfaces) {
     const x=px(s.x0), z=pz(s.z0), w=(s.x1-s.x0)*scale, h=(s.z1-s.z0)*scale;
     ctx.fillStyle = colors[s.kind]; ctx.fillRect(x,z,w,h);
@@ -18,6 +18,8 @@ export function makeMinimap(canvas, surfaces, inRing) {
   }
   if (!inRing) {
     ctx.fillStyle = '#97563f'; ctx.fillRect(px(TARGET.x)-4,pz(TARGET.z)-4,8,8);
+  }
+  if (showResident) {
     ctx.save(); ctx.translate(px(RESIDENT.x),pz(RESIDENT.z)); ctx.rotate(Math.PI/4);
     ctx.fillStyle = '#cee0a8'; ctx.fillRect(-4,-4,8,8); ctx.restore();
   }

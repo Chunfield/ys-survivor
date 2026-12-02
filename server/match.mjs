@@ -1,20 +1,24 @@
 import { makeMover } from '../src/motion.mjs';
-import { WATER, RESIDENT, blockedAt, floorAt, safeDrop, touchesTarget } from '../src/world.mjs';
-import { ATTACKS, CAPACITY, MAX_HP, START_STONES, WIN_SCORE } from '../src/match-rules.mjs';
+import { normalizeLook } from '../src/appearance.mjs';
+import { WATER, GROUND, TARGET, RESIDENT, DOCK_SURFACES, targetEntry, blockedAt, floorAt, safeDrop, touchesTarget } from '../src/world.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
+
+import { fireBolt, advanceBolts, stickBolt, uprightAnchor, uprightHit } from '../src/bolts.mjs';
+import { WeaponInventory, SLOT_COMMANDS, MAX_WEAPON_SLOTS, disarmChance, IMPACT_COOLDOWN, TOSS_SPEED, TOSS_LIFT } from '../src/inventory.mjs';
 
 const SPAWNS = [
   { x: -0.95, z: 1.55 }, { x: 0.95, z: 1.55 }, { x: -1.7, z: -0.55 },
   { x: 2.8, z: -1.75 }, { x: -2.1, z: 3.12 }, { x: 2.95, z: 3.12 },
 ];
-const COMMANDS = new Set(['jump', 'dash', 'attack', 'fist', 'branch', 'stone', 'pickup']);
+const COMMANDS = new Set(['jump', 'dash', 'attack', 'pickup', 'discard', ...SLOT_COMMANDS]);
 const clampAxis = n => Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0;
 
 function spawn(person, now) {
   person.mover = makeMover(SPAWNS[person.slot - 1]);
   person.hp = MAX_HP;
   person.life++;
-  person.weapon = 'fist';
-  person.stones = START_STONES;
+  person.bolts = []; person.lastPush = null;
+  person.disarmAfter = 0;
   person.heading = Math.atan2(-person.mover.player.x, 1.55 - person.mover.player.z);
   person.immuneUntil = now + 0.9;
   person.reviveAt = 0;
@@ -25,16 +29,16 @@ function spawn(person, now) {
   person.input = { x: 0, z: 0 };
 }
 
-function nearbyPickup(person, stones) {
+function nearbyPickup(person, items) {
   const p = person.mover.player;
   let best = 1.4, choice = null;
-  for (const stone of stones.values()) {
-    if (stone.air || Math.abs(p.y - stone.y) > 0.8) continue;
-    const distance = Math.hypot(stone.x - p.x, stone.z - p.z);
-    if (distance < best) { best = distance; choice = stone; }
+  for (const item of items.values()) {
+    if (item.air || Math.abs(p.y - item.y) > 0.8) continue;
+    const distance = Math.hypot(item.x - p.x, item.z - p.z);
+    if (distance < best) { best = distance; choice = item; }
   }
   if (choice) return choice;
-  return Math.hypot(p.x - RESIDENT.x, p.z - RESIDENT.z) < 1.6 &&
+  return items.size < CAPACITY * MAX_WEAPON_SLOTS && Math.hypot(p.x - RESIDENT.x, p.z - RESIDENT.z) < 1.6 &&
     Math.abs(p.y - floorAt(RESIDENT.x, RESIDENT.z)) < 0.75 ? 'resident' : null;
 }
 
@@ -43,7 +47,7 @@ function intersects(a, b, person, radius) {
   return touchesTarget(a, b, radius, { x: p.x, z: p.z, height: 1.83, radius: 0.29 }, p.y);
 }
 
-function separatePlayers(players) {
+function separatePlayers(players, onImpact) {
   for (let i = 0; i < players.length; i++) for (let j = i + 1; j < players.length; j++) {
     if (!players[i].hp || !players[j].hp) continue;
     const a = players[i].mover.player, b = players[j].mover.player;
@@ -52,6 +56,11 @@ function separatePlayers(players) {
     if (distance >= 0.52) continue;
     const push = (0.52 - distance) * 0.5;
     const nx = distance ? dx / distance : 1, nz = distance ? dz / distance : 0;
+    const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+    if (closing > 5.5) {
+      onImpact(players[i], 0, closing * 5, -nx, -nz);
+      onImpact(players[j], 0, closing * 5, nx, nz);
+    }
     for (const [point, sign] of [[a, -1], [b, 1]]) {
       const x = point.x + sign * nx * push, z = point.z + sign * nz * push;
       if (Number.isFinite(floorAt(x, z)) && !blockedAt(x, z, point.y, 0.21)) { point.x = x; point.z = z; }
@@ -60,30 +69,47 @@ function separatePlayers(players) {
 }
 
 export class Match {
-  constructor() {
+  constructor(random = Math.random) {
+    this.random = random;
     this.players = new Map();
-    this.stones = new Map();
+    this.items = new Map();
     this.now = 0;
     this.phase = 'waiting';
     this.winner = null;
     this.restartAt = 0;
-    this.nextStone = 1;
+    this.nextItem = 1; this.nextBolt = 1;
+    this.bolts = [];
     this.round = 0;
+    this.stockArena();
   }
-  join() {
+  putOnGround(kind, x, z) {
+    const spot = safeDrop({ x, z }), id = this.nextItem++;
+    this.items.set(id, { id, kind, ...spot, y: floorAt(spot.x, spot.z) + WEAPONS[kind].ground, air: false });
+  }
+  stockArena() {
+    this.items.clear();
+    this.bolts.length = 0;
+    const weapons = ['branch', 'stone', 'branch', 'shovel', 'crossbow', 'stone'];
+    for (const [i, spawn] of SPAWNS.entries()) this.putOnGround(weapons[i], spawn.x, spawn.z);
+  }
+  join(look, capacity = 1) {
     if (this.players.size >= CAPACITY) return null;
     let slot = 1;
     while (this.players.has(slot)) slot++;
-    const person = { slot, score: 0, life: 0, commands: new Set(), inputAt: this.now };
+    const person = { slot, inventory: new WeaponInventory(capacity), look: normalizeLook(look), score: 0, life: 0, commands: new Set(), inputAt: this.now };
     this.players.set(slot, person);
     spawn(person, this.now);
     if (this.players.size === 2) this.resetRound();
     return slot;
   }
   leave(slot) {
-    if (!this.players.delete(slot)) return;
-    for (const rock of this.stones.values()) {
-      if (rock.owner === slot) rock.owner = null;
+    const p = this.players.get(slot);
+    if (!p) return;
+    for (const kind of p.inventory.slots) if (kind) this.putOnGround(kind, p.mover.player.x, p.mover.player.z);
+    this.players.delete(slot);
+    this.bolts = this.bolts.filter(bolt => bolt.owner !== slot);
+    for (const item of this.items.values()) {
+      if (item.owner === slot) item.owner = null;
     }
     if (this.players.size < 2) this.resetRound();
   }
@@ -92,8 +118,10 @@ export class Match {
     if (this.phase === 'playing') this.round++;
     this.winner = null;
     this.restartAt = 0;
-    this.stones.clear();
-    for (const p of this.players.values()) { p.score = 0; spawn(p, this.now); }
+    this.stockArena();
+    for (const p of this.players.values()) {
+      p.score = 0; p.inventory = new WeaponInventory(p.inventory.slots.length); spawn(p, this.now);
+    }
   }
   receive(slot, input) {
     const p = this.players.get(slot);
@@ -106,8 +134,8 @@ export class Match {
     }
   }
   beginAttack(p) {
-    if (this.phase !== 'playing' || (p.weapon === 'stone' && p.stones === 0)) return;
-    const kind = p.weapon;
+    if (this.phase !== 'playing') return;
+    const kind = p.inventory.weapon;
     p.attack = { kind, age: 0, progress: 0, spent: false, left: kind === 'fist' && p.nextLeft, airborne: !p.mover.player.grounded };
     if (kind === 'fist') p.nextLeft = !p.nextLeft;
   }
@@ -119,18 +147,39 @@ export class Match {
       else if (cmd === 'attack') {
         if (!p.attack) this.beginAttack(p);
         else if (ATTACKS[p.attack.kind].duration - p.attack.age <= 0.14) p.buffer = true;
-      } else if (!p.attack && cmd === 'pickup' && p.stones < START_STONES) {
-        const target = nearbyPickup(p, this.stones);
-        if (target === 'resident') p.stones = START_STONES;
-        else if (target) { p.stones++; this.stones.delete(target.id); }
-      } else if (!p.attack && (cmd === 'fist' || cmd === 'branch' || (cmd === 'stone' && p.stones))) p.weapon = cmd;
+      } else if (!p.attack && cmd === 'pickup' && !p.inventory.full) {
+        const target = nearbyPickup(p, this.items);
+        if (target === 'resident') p.inventory.take('stone');
+        else if (target && p.inventory.take(target.kind)) this.items.delete(target.id);
+      } else if (!p.attack && cmd === 'discard') this.launch(p, p.heading, TOSS_SPEED, TOSS_LIFT, true);
+      else if (!p.attack) p.inventory.select(cmd);
     }
     p.commands.clear();
   }
-  damage(victim, attacker, amount) {
+  launch(p, heading, speed, lift, damaging) {
+    const kind = p.inventory.release(!damaging);
+    if (!kind) return;
+    const body = p.mover.player, dx = Math.sin(heading), dz = Math.cos(heading), id = this.nextItem++;
+    this.items.set(id, { id, kind, owner: p.slot, air: true, damaging,
+      x: body.x + dx * 0.43, y: body.y + 1.16, z: body.z + dz * 0.43,
+      vx: dx * speed, vy: lift, vz: dz * speed });
+  }
+  tryDisarm(p, damage, impulse, dx, dz) {
+    if (!p.hp || p.inventory.weapon === 'fist' || (damage === 0 && this.now < p.disarmAfter)) return;
+    p.disarmAfter = this.now + IMPACT_COOLDOWN;
+    if (this.random() >= disarmChance(damage, impulse)) return;
+    this.launch(p, dx || dz ? Math.atan2(dx, dz) : p.heading, 2.8, 2.35, false);
+    p.attack = null; p.buffer = false;
+  }
+  damage(victim, attacker, amount, impulse, dx, dz) {
     if (this.phase !== 'playing' || !victim.hp || this.now < victim.immuneUntil) return;
+    this.tryDisarm(victim, amount, impulse, dx, dz);
     victim.hp = Math.max(0, victim.hp - amount);
-    if (victim.hp) return;
+    if (!victim.hp) this.knockout(victim, attacker);
+  }
+  knockout(victim, attacker) {
+    if (this.phase !== 'playing') return;
+    victim.hp = 0;
     victim.reviveAt = this.now + 2;
     victim.attack = null;
     victim.buffer = false;
@@ -152,13 +201,13 @@ export class Match {
     a.age += dt;
     a.progress = Math.min(1, a.age / rules.duration);
     const dx = Math.sin(p.heading), dz = Math.cos(p.heading);
-    if (a.kind === 'stone' && !a.spent && a.progress >= rules.release) {
+    if (rules.release !== undefined && !a.spent && a.progress >= rules.release) {
       a.spent = true;
-      p.stones--;
-      const id = this.nextStone++;
-      this.stones.set(id, { id, owner: p.slot, air: true, x: body.x + dx * 0.43, y: body.y + 1.16, z: body.z + dz * 0.43,
-        vx: dx * 8.2, vy: 2.5, vz: dz * 8.2, expires: this.now + 20 });
-    } else if (a.kind !== 'stone' && !a.spent && a.progress >= rules.from && a.progress <= rules.to) {
+      if (a.kind === 'crossbow') {
+        const targets = [...this.players.values()].filter(other => other !== p && other.hp).map(other => other.mover.player);
+        this.bolts.push(fireBolt(this.nextBolt++, p.slot, body, p.heading, targets, 1, this.random));
+      } else this.launch(p, p.heading, 8.2, 2.5, true);
+    } else if (rules.reach && !a.spent && a.progress >= rules.from && a.progress <= rules.to) {
       const from = { x: body.x, y: body.y + 0.94, z: body.z };
       const to = { x: from.x + dx * rules.reach, y: from.y + (a.airborne ? -0.3 : 0), z: from.z + dz * rules.reach };
       let nearest = null, best = Infinity;
@@ -168,17 +217,49 @@ export class Match {
         const halfway = blockedAt((pos.x + body.x) / 2, (pos.z + body.z) / 2, from.y, 0.08, 0);
         if (!halfway && distance < best) { best = distance; nearest = target; }
       }
-      if (nearest) { a.spent = true; this.damage(nearest, p, rules.damage); }
+      if (nearest) {
+        a.spent = true;
+        const closing = Math.max(0, dx * body.vx + dz * body.vz);
+        const impulse = (a.kind === 'shovel' ? 45 : a.kind === 'branch' ? 27 : 16) + closing * 2;
+        this.damage(nearest, p, rules.damage, impulse, dx, dz);
+        if (a.kind === 'shovel' && nearest.hp) {
+          this.push(nearest, p, dx, dz, 10);
+          const body = nearest.mover.player;
+          if (body.grounded) { body.grounded = false; body.vy = 3.9; }
+        }
+      }
     }
     if (a.progress >= 1) {
       p.attack = null;
-      if (p.weapon === 'stone' && !p.stones) p.weapon = 'fist';
       if (p.buffer) { p.buffer = false; this.beginAttack(p); }
     }
   }
-  advanceStones(dt) {
-    for (const s of this.stones.values()) {
-      if (this.now >= s.expires || s.y < WATER) { this.stones.delete(s.id); continue; }
+  push(victim, attacker, dx, dz, strength) {
+    victim.mover.shove(dx, dz, strength);
+    victim.lastPush = { attacker, time: this.now };
+  }
+  stepBolts(dt) {
+    advanceBolts(this.bolts, dt, DOCK_SURFACES, (bolt, end) => {
+      const post = Math.min(targetEntry(bolt, end, 0.045, TARGET, GROUND),
+        uprightHit(bolt, end, { ...RESIDENT, y: floorAt(RESIDENT.x, RESIDENT.z) }, 1.95, RESIDENT.radius));
+      let first = Number.isFinite(post) ? { fraction: post } : null;
+      for (const p of this.players.values()) {
+        if (p.slot === bolt.owner || !p.hp || this.now < p.immuneUntil) continue;
+        const fraction = uprightHit(bolt, end, p.mover.player);
+        if (Number.isFinite(fraction) && (!first || fraction < first.fraction)) first = { target: p, fraction };
+      }
+      return first;
+    }, (bolt, hit, point) => {
+      const p = hit.target;
+      if (!p || this.phase !== 'playing') return;
+      const shooter = this.players.get(bolt.owner);
+      const scale = stickBolt(p.bolts, bolt.id, uprightAnchor(bolt, point, p.mover.player, p.heading));
+      this.damage(p, shooter, ATTACKS.crossbow.damage, 35 * BOLT_IMPACT_GAIN * scale, bolt.vx, bolt.vz);
+      if (p.hp) this.push(p, shooter, bolt.vx, bolt.vz, BOLT_SHOVE * scale);
+    });
+  }
+  advanceThrows(dt) {
+    for (const s of this.items.values()) {
       if (!s.air) continue;
       const prev = { x: s.x, y: s.y, z: s.z };
       s.x += s.vx * dt;
@@ -187,17 +268,18 @@ export class Match {
       s.vy -= 13 * dt;
       const wall = blockedAt(s.x, s.z, Math.max(prev.y, s.y), 0.12, 0) || touchesTarget(prev, s, 0.12);
       let hit = false;
-      if (!wall && this.phase === 'playing') {
+      if (s.damaging && !wall && this.phase === 'playing') {
         for (const p of this.players.values()) {
           if (p.slot === s.owner || !p.hp || p.immuneUntil > this.now || !intersects(prev, s, p, 0.14)) continue;
-          this.damage(p, this.players.get(s.owner), ATTACKS.stone.damage);
+          this.damage(p, this.players.get(s.owner), WEAPONS[s.kind].toss.damage,
+            Math.hypot(s.vx, s.vy, s.vz) * 3.8, s.vx, s.vz);
           hit = true;
           break;
         }
       }
-      if (wall || hit || (s.vy <= 0 && s.y <= floorAt(s.x, s.z) + 0.15)) {
+      if (s.y < WATER || wall || hit || (s.vy <= 0 && s.y <= floorAt(s.x, s.z) + 0.15)) {
         const spot = safeDrop({ x: wall ? prev.x : s.x, z: wall ? prev.z : s.z });
-        s.x = spot.x; s.z = spot.z; s.y = floorAt(s.x, s.z) + 0.15; s.air = false;
+        s.x = spot.x; s.z = spot.z; s.y = floorAt(s.x, s.z) + WEAPONS[s.kind].ground; s.air = false;
       }
     }
   }
@@ -217,11 +299,18 @@ export class Match {
       this.commands(p);
       const scale = p.attack && p.attack.progress < 0.68 ? 0.68 : 1;
       const result = p.mover.step(p.input, dt, scale, 0, p.heading);
-      if (result.respawned) spawn(p, this.now);
+      if (result.respawned) {
+        const push = p.lastPush;
+        if (push?.attacker && this.now - push.time < 2 && this.players.get(push.attacker.slot) === push.attacker)
+          this.knockout(p, push.attacker);
+        else spawn(p, this.now);
+      }
+      else if (result.impact) this.tryDisarm(p, 0, result.impact.impulse, result.impact.x, result.impact.z);
     }
-    separatePlayers(players);
+    separatePlayers(players, (p, damage, impulse, x, z) => this.tryDisarm(p, damage, impulse, x, z));
     for (const p of players) if (p.hp && this.phase === 'playing') this.strike(p, dt);
-    this.advanceStones(dt);
+    this.advanceThrows(dt);
+    if (this.bolts.length && this.phase === 'playing') this.stepBolts(dt);
   }
   snapshot() {
     return {
@@ -229,13 +318,14 @@ export class Match {
       nextRound: Math.max(0, this.restartAt - this.now),
       players: Array.from(this.players.values(), p => {
         const { x, y, z, vy, grounded, dash, landing } = p.mover.player, a = p.attack;
-        const available = p.hp && p.stones < START_STONES && nearbyPickup(p, this.stones);
-        return { slot: p.slot, x, y, z, vy, grounded, dash, landing, heading: p.heading, life: p.life, hp: p.hp,
-          score: p.score, weapon: p.weapon, stones: p.stones, revive: Math.max(0, p.reviveAt - this.now),
-          shield: p.immuneUntil > this.now, pickup: available ? available === 'resident' ? 'refill' : 'stone' : null,
+        const available = p.hp && nearbyPickup(p, this.items);
+        return { slot: p.slot, look: p.look, bolts: [...p.bolts], x, y, z, vy, grounded, dash, landing, heading: p.heading, life: p.life, hp: p.hp,
+          score: p.score, weapon: p.inventory.weapon, slots: [...p.inventory.slots], selected: p.inventory.selected, lastDisarm: p.inventory.lastDisarm, revive: Math.max(0, p.reviveAt - this.now),
+          shield: p.immuneUntil > this.now, pickup: !available ? null : p.inventory.full ? 'full' : available === 'resident' ? 'refill' : available.kind,
           attack: a ? { kind: a.kind, progress: a.progress, left: a.left, airborne: a.airborne } : null };
       }),
-      stones: Array.from(this.stones.values(), s => ({ id: s.id, x: s.x, y: s.y, z: s.z, air: s.air })),
+      bolts: this.bolts.map(({ id, x, y, z, vx, vy, vz }) => ({ id, x, y, z, vx, vy, vz })),
+      items: Array.from(this.items.values(), s => ({ id: s.id, kind: s.kind, x: s.x, y: s.y, z: s.z, air: s.air })),
     };
   }
 }

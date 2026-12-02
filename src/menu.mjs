@@ -1,5 +1,6 @@
 import { roomCode } from './match-rules.mjs';
 import { sparringCount } from './world.mjs';
+import { campaignStage } from './campaign.mjs';
 
 const LOCAL_SERVER = 'http://127.0.0.1:4173/';
 const isHttp = url => url.protocol === 'http:' || url.protocol === 'https:';
@@ -9,7 +10,10 @@ export function gameRoute(href) {
   const room = isHttp(url) ? roomCode(url.searchParams.get('room')) : null;
   if (room) return { mode: 'online', room };
   if (url.searchParams.get('mode') === 'solo') {
-    return { mode: 'solo', area: url.searchParams.get('area') === 'dock' ? 'dock' : 'ring', room: null };
+    const area = url.searchParams.get('area');
+    // Carry old sparring bookmarks with an explicit opponent count into practice.
+    if (area === 'dock' || (area !== 'campaign' && url.searchParams.has('bots'))) return { mode: 'solo', area: 'dock', room: null };
+    return { mode: 'solo', area: 'campaign', level: campaignStage(url.searchParams.get('level')).number, room: null };
   }
   return { mode: 'menu', room: null };
 }
@@ -25,8 +29,18 @@ export function soloURL(href, opponents = 1, area = 'ring') {
   const url = menuURL(href);
   url.searchParams.set('mode', 'solo');
   if (area === 'dock') url.searchParams.set('area', 'dock');
-  const count = sparringCount(opponents);
-  if (count > 1) url.searchParams.set('bots', String(count));
+  else {
+    const count = sparringCount(opponents);
+    if (count !== 1) url.searchParams.set('bots', String(count));
+  }
+  return url;
+}
+
+export function campaignURL(href, level = 1) {
+  const url = menuURL(href);
+  url.searchParams.set('mode', 'solo');
+  url.searchParams.set('area', 'campaign');
+  url.searchParams.set('level', String(campaignStage(level).number));
   return url;
 }
 
@@ -69,7 +83,7 @@ export function setupPlayMenu(solo, onOpen) {
   window.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
         event.altKey || event.ctrlKey || event.metaKey) return;
-    // Leave Escape to the supply dialog or room invitation when either is open.
+    // Native dialogs such as room invitations handle their own Escape key.
     if (!dialog.open && document.querySelector('dialog[open]')) return;
     event.preventDefault();
     if (event.repeat) return;
@@ -86,13 +100,15 @@ export function setupMenu(href, navigate = url => location.assign(url.href)) {
   const byId = id => document.getElementById(id);
   const multiplayer = byId('choose-online'), lobby = byId('room-lobby');
   const form = byId('join-form'), code = byId('join-code'), issue = byId('code-issue');
-  const opponents = byId('sparring-count'), solo = byId('choose-solo'), practice = byId('choose-practice');
-  const updateSolo = () => {
-    solo.href = soloURL(href, opponents.value).href;
-    practice.href = soloURL(href, opponents.value, 'dock').href;
-  };
-  opponents.addEventListener('change', updateSolo);
-  updateSolo();
+  const solo = byId('choose-solo'), practice = byId('choose-practice'), modes = byId('solo-menu');
+  practice.href = soloURL(href, 0, 'dock').href;
+  solo.addEventListener('click', () => {
+    modes.showModal();
+    practice.focus();
+  });
+  byId('solo-back').addEventListener('click', () => modes.close());
+  modes.addEventListener('close', () => solo.focus());
+  byId('choose-campaign').href = campaignURL(href).href;
   byId('local-host-help').hidden = isHttp(new URL(href));
   multiplayer.addEventListener('click', () => {
     if (multiplayer.disabled) return;

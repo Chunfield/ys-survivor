@@ -4,8 +4,6 @@ import { CHAIR_GROUP, FLOOR_GROUP, FIGHTER_GROUPS, LIMBS } from './ring-physics.
 
 const UP = new Vec3(0, 1, 0);
 export const CHAIR_HEIGHT = 0.39;
-const homeX = RING_X - 4.55,
-  homeZ = RING_Z + 0.55;
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
 const wheelPoints = [-0.36, 0.36].flatMap((x) => [-0.3, 0.36].map((z) => new Vec3(x, -0.28, z)));
 const wheelPosition = new Vec3();
@@ -45,8 +43,9 @@ function placeRider(fighter, corePosition, yaw, seated, velocity) {
 }
 
 export class Wheelchair {
-  constructor(world) {
+  constructor(world, home = { x: RING_X - 4.55, z: RING_Z + 0.55 }) {
     this.world = world;
+    this.home = home;
     this.rider = null;
     this.joint = null;
     this.body = new Body({
@@ -65,8 +64,9 @@ export class Wheelchair {
   }
   park() {
     const b = this.body;
-    b.position.set(homeX, RING_DECK.y + CHAIR_HEIGHT + 0.015, homeZ);
-    b.quaternion.setFromAxisAngle(UP, Math.atan2(RING_X - homeX, RING_Z - homeZ));
+    const { x, z } = this.home;
+    b.position.set(x, floorAt(x, z, BOUT_SURFACES) + CHAIR_HEIGHT + 0.015, z);
+    b.quaternion.setFromAxisAngle(UP, Math.atan2(RING_X - x, RING_Z - z));
     b.previousPosition.copy(b.position);
     b.previousQuaternion.copy(b.quaternion);
     b.velocity.setZero();

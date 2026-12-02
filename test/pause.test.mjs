@@ -117,3 +117,15 @@ test('Escape respects other dialogs, and the online match keeps ticking behind i
   key('Escape');
   assert.equal(menu.open, false);
 });
+
+test('the numbered keys select slots and L or a touch click emits a single discard', t => {
+  const { pad, key, get } = controls(t), button = get('discard-action');
+  button.dataset = { command: 'discard' };
+  const input = makeInput(pad, [button]);
+  for (const code of ['Digit1', 'Digit2', 'Digit3', 'KeyL']) {
+    key(code); key(code, 'keydown', true); key(code, 'keyup');
+  }
+  assert.deepEqual(input.read().commands, ['slot1', 'slot2', 'slot3', 'discard']);
+  button.click();
+  assert.deepEqual(input.read().commands, ['discard']);
+});

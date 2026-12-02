@@ -5,13 +5,14 @@ const colors = {
   quay: ['#9ca5a0', '#637775'], jetty: ['#bb9874', '#795b46'], pier: ['#b59875', '#755f4c'],
   bridge: ['#9ba79c', '#5b716c'], container: ['#c07858', '#a5583d'],
   ramp: ['#708986', '#536e6d'], crate: ['#caa46e', '#ac8254'], arena: ['#778f87', '#3f585b'],
-  cargoStep: ['#6f9ca1', '#46686e'], cargoHigh: ['#c49b66', '#8e6549'],
+  cargoStep: ['#6f9ca1', '#46686e'], cargoHigh: ['#c49b66', '#8e6549'], pontoon: ['#86a49b', '#a45e46'],
 };
 
 function paintDeck(s, index) {
   const w = s.x1 - s.x0, h = s.z1 - s.z0, canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(w * 78);
-  canvas.height = Math.ceil(h * 78);
+  const density = Math.min(78, 1536 / Math.max(w, h));
+  canvas.width = Math.ceil(w * density);
+  canvas.height = Math.ceil(h * density);
   const ctx = canvas.getContext('2d'), random = seededRandom(1902 + index);
   ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
   ctx.fillStyle = colors[s.kind][0];
@@ -72,6 +73,11 @@ function paintDeck(s, index) {
       ctx.beginPath(); ctx.arc(0, 0, 0.66, dir < 0 ? Math.PI / 2 : -Math.PI / 2, dir < 0 ? 1.5 * Math.PI : Math.PI / 2); ctx.stroke();
       ctx.restore();
     }
+    for (const z of [-0.65, 0, 0.65]) chevron(w - 0.85, h / 2 + z, Math.PI / 2);
+  } else if (s.kind === 'pontoon') {
+    ctx.strokeStyle = '#f4d59c'; ctx.lineWidth = 0.10;
+    ctx.strokeRect(0.20, 0.20, w - 0.40, h - 0.40);
+    for (const z of [-0.65, 0, 0.65]) chevron(0.55, h / 2 + z, -Math.PI / 2);
   } else if (s.kind === 'cargoStep' || s.kind === 'cargoHigh') {
     const route = CARGO_ROUTES.find(r => r.step === s || r.high === s);
     const east = route.high.x0 > route.step.x0, low = s === route.step;

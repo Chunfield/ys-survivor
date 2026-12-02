@@ -1,6 +1,8 @@
 import { Body, Box, ConeTwistConstraint, Quaternion, Sphere, Vec3, World } from 'cannon-es';
 import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floorAt } from './world.mjs';
 import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
+import { SLOT_COMMANDS, WeaponInventory, isWeapon } from './inventory.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, WEAPONS } from './match-rules.mjs';
 
 export const STEP = 1 / 90;
 // Measured with the articulated fighter pushing against the 1.68 m cargo wall.
@@ -9,17 +11,23 @@ const GROUND_GRACE = 0.08, JUMP_BUFFER = 0.12;
 export const FLOOR_GROUP = 1,
   PLAYER_GROUP = 2,
   BOT_GROUP = 4,
-  ROCK_GROUP = BOT_GROUP << SPARRING_PADS.length,
-  CHAIR_GROUP = ROCK_GROUP << 1;
+  THROWN_GROUP = BOT_GROUP << SPARRING_PADS.length,
+  CHAIR_GROUP = THROWN_GROUP << 1;
 // Each puppet has its own bit so its limbs can collide with other puppets but not each other.
 export const FIGHTER_GROUPS = SPARRING_PADS.reduce((mask, _, i) => mask | (BOT_GROUP << i), PLAYER_GROUP);
 export const HEAVY_COOLDOWN = 3, HEAVY_MISS_RECOVERY = 0.65;
 export const STRIKES = {
-  fist: { time: 0.35, from: 0.3, to: 0.72, push: 32, lift: 5, stagger: 0.2, feedback: 0.35 },
-  heavy: { time: 0.88, from: 0.46, to: 0.67, push: 55, lift: 14, stagger: 0.57, feedback: 0.82 },
-  branch: { time: 0.59, from: 0.32, to: 0.77, push: 51, lift: 12, stagger: 0.52, feedback: 0.7 },
-  stone: { time: 0.53, from: 0.51, to: 0.51, push: 26, lift: 5, stagger: 0.34, feedback: 0.5 },
-  ram: { push: 68, lift: 16, stagger: 0.78, feedback: 1 },
+  fist: { time: 0.35, from: 0.3, to: 0.72, damage: ATTACKS.fist.damage, push: 32, lift: 5, stagger: 0.2, feedback: 0.35 },
+  heavy: { time: 0.88, from: 0.46, to: 0.67, damage: 45, push: 55, lift: 14, stagger: 0.57, feedback: 0.82 },
+  branch: { time: 0.59, from: 0.32, to: 0.77, damage: ATTACKS.branch.damage, push: 51, lift: 12, stagger: 0.52, feedback: 0.7 },
+  stone: { time: 0.53, from: 0.51, to: 0.51, projectile: true, damage: ATTACKS.stone.damage, push: 26, lift: 5, stagger: 0.34, feedback: 0.5 },
+  shovel: { time: 0.75, from: 0.38, to: 0.73, damage: ATTACKS.shovel.damage, push: 56, lift: 27, stagger: 0.57, feedback: 0.78 },
+  crossbow: { time: ATTACKS.crossbow.duration, from: ATTACKS.crossbow.release },
+  bolt: { projectile: true, damage: ATTACKS.crossbow.damage, push: 25 * BOLT_IMPACT_GAIN, lift: 6 * BOLT_IMPACT_GAIN, stagger: 0.29, feedback: 0.48 },
+  thrownShovel: { projectile: true, damage: WEAPONS.shovel.toss.damage, push: 34, lift: 8, stagger: 0.37, feedback: 0.58 },
+  thrownCrossbow: { projectile: true, damage: WEAPONS.crossbow.toss.damage, push: 23, lift: 4, stagger: 0.23, feedback: 0.4 },
+  thrownBranch: { projectile: true, damage: WEAPONS.branch.toss.damage, push: 30, lift: 5, stagger: 0.32, feedback: 0.5 },
+  ram: { damage: 52, push: 68, lift: 16, stagger: 0.78, feedback: 1 },
 };
 
 // Centres and joint anchors are measured from the soles of the photo doll in metres.
@@ -101,7 +109,7 @@ function poseMuscle(body, target, stiffness, damping) {
 }
 
 export class Puppet {
-  constructor(world, side, slot = 0) {
+  constructor(world, side, slot = 0, capacity = 1) {
     const pad = side < 0 ? { x: -RING_PAD.x, z: -RING_PAD.z } : SPARRING_PADS[slot];
     this.group = side < 0 ? PLAYER_GROUP : BOT_GROUP << slot;
     this.heading = Math.atan2(-pad.x, -pad.z);
@@ -111,8 +119,10 @@ export class Puppet {
     this.heavyCooldown = this.heavyRecovery = 0;
     this.stagger = this.dash = this.cooldown = this.phase = 0;
     this.grounded = true;
-    this.weapon = 'fist';
-    this.stones = 3;
+    this.inventory = new WeaponInventory(capacity);
+    this.bolts = [];
+    this.incomingVelocity = new Vec3();
+    this.disarmCooldown = 0;
     this.attack = null;
     this.seated = false;
     this.hasDrink = this.drinking = false;
@@ -134,7 +144,7 @@ export class Puppet {
         angularDamping: 0.17,
         linearDamping: 0.035,
         collisionFilterGroup: this.group,
-        collisionFilterMask: FLOOR_GROUP | (FIGHTER_GROUPS & ~this.group) | ROCK_GROUP | CHAIR_GROUP,
+        collisionFilterMask: FLOOR_GROUP | (FIGHTER_GROUPS & ~this.group) | THROWN_GROUP | CHAIR_GROUP,
       });
       body.quaternion.copy(facing);
       facing.vmult(new Vec3(...part.center), body.position);
@@ -187,9 +197,11 @@ export class Puppet {
     const attack = this.attack;
     const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
     const sweep = attack?.kind === 'branch' ? -0.92 * smooth(0, 0.29, t) + 2.0 * smooth(0.29, 0.76, t) : -0.22;
-    this.core.quaternion.vmult(offset.set(Math.sin(sweep), 0.18, Math.cos(sweep)), this.shaft);
+    const shovel = (attack?.kind ?? this.weapon) === 'shovel';
+    const rise = shovel ? 0.24 - 0.60 * smooth(0, 0.36, t) + 1.06 * smooth(0.37, 0.68, t) : 0.18;
+    this.core.quaternion.vmult(offset.set(Math.sin(sweep), rise, Math.cos(sweep)), this.shaft);
     this.shaft.normalize();
-    this.shaft.scale(1.08, this.tip);
+    this.shaft.scale(shovel ? 1.38 : 1.08, this.tip);
     this.hand.vadd(this.tip, this.tip);
   }
 
@@ -199,6 +211,9 @@ export class Puppet {
   get speedScale() {
     return this.boostLeft > 0 ? BOOST_SPEED : 1;
   }
+  get weapon() { return this.inventory.weapon; }
+  get hasBranch() { return this.inventory.slots.includes('branch'); }
+  get stones() { return this.inventory.slots.filter(kind => kind === 'stone').length; }
   get locked() {
     return !!this.attack || this.heavyRecovery > 0 || this.stagger > 0.08 || this.upright < 0.52;
   }
@@ -271,8 +286,8 @@ export class Puppet {
       this.dash = 0.18;
       this.cooldown = 0.63;
       this.core.applyImpulse(new Vec3(26 * Math.sin(this.heading), 0, 26 * Math.cos(this.heading)));
-    } else if (action === 'fist' || action === 'branch' || (action === 'stone' && this.stones > 0)) {
-      this.weapon = action;
+    } else if (action === 'fist' || isWeapon(action) || SLOT_COMMANDS.includes(action)) {
+      this.inventory.select(action);
       this.attackHand = 'rightArm';
     } else if (action === 'attack' || action === 'heavy' || action === 'tap') {
       const kind = action === 'heavy' ? 'heavy' : this.weapon;
@@ -281,9 +296,9 @@ export class Puppet {
         this.heavyCooldown = HEAVY_COOLDOWN;
         this.dash = this.jumpBuffer = 0;
       }
-      if (kind === 'stone' && !this.stones) return;
       this.stopDrinking();
-      if (!this.seated && (input.x || input.z)) this.heading = input.facing ?? Math.atan2(input.x, input.z);
+      if (!this.seated && (Number.isFinite(input.facing) || input.x || input.z))
+        this.heading = input.facing ?? Math.atan2(input.x, input.z);
       this.attackHand = kind === 'fist' && this.nextLeft ? 'leftArm' : 'rightArm';
       if (kind === 'fist') this.nextLeft = !this.nextLeft;
       this.attack = {
@@ -299,6 +314,7 @@ export class Puppet {
   }
 
   drive(input, dt) {
+    this.disarmCooldown = Math.max(0, this.disarmCooldown - dt);
     this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
     this.heavyRecovery = Math.max(0, this.heavyRecovery - dt);
     this.stagger = Math.max(0, this.stagger - dt);
@@ -326,7 +342,7 @@ export class Puppet {
     const attack = this.attack;
     if (attack) attack.age += dt;
     const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
-    const windEnd = attack?.kind === 'heavy' ? 0.42 : 0.29;
+    const windEnd = attack?.kind === 'heavy' ? 0.42 : attack?.kind === 'shovel' ? 0.36 : 0.29;
     const swing = smooth(windEnd - 0.04, windEnd + 0.23, t) * (1 - smooth(0.75, 1, t));
     const wind = smooth(0, windEnd - 0.09, t) * (1 - smooth(windEnd - 0.04, windEnd + 0.16, t));
     const fatigue = clamp(1 - this.stagger * 2.4, 0.06, 1);
@@ -343,8 +359,8 @@ export class Puppet {
     const gain = Math.min(66, 230 / Math.max(0.01, driveForce.length())) * grip;
     driveForce.scale(gain, driveForce);
     if (!this.seated) this.core.applyForce(driveForce, offset.set(0, this.grounded ? -0.51 : 0, 0));
-    if (!this.seated && attack && !attack.lunged && t >= windEnd && attack.kind !== 'stone') {
-      const push = attack.kind === 'heavy' ? 18 : attack.kind === 'branch' ? 14 : 10;
+    if (!this.seated && attack && !attack.lunged && t >= windEnd && !['stone', 'crossbow'].includes(attack.kind)) {
+      const push = attack.kind === 'heavy' ? 18 : attack.kind === 'shovel' ? 16 : attack.kind === 'branch' ? 14 : 10;
       this.core.applyImpulse(new Vec3(Math.sin(this.heading) * push, 0, Math.cos(this.heading) * push));
       attack.lunged = true;
     }
@@ -363,6 +379,12 @@ export class Puppet {
           rx = -2.32;
           ry = 0.48;
           rz = 0.15;
+        } else if ((attack?.kind ?? this.weapon) === 'crossbow') {
+          rx = part.side < 0 ? -1.04 + 0.22 * swing : -0.86;
+          ry = -part.side * 0.31; rz = part.side * 0.10;
+        } else if (attack?.kind === 'shovel') {
+          rx -= (part.side < 0 ? 0.24 * wind + 2.08 * swing : 0.48 + 0.78 * swing);
+          ry = part.side * (0.37 - 0.54 * swing);
         } else if (attack?.kind === 'heavy') {
           rx -= 0.42 * wind + 1.45 * swing;
           rz = part.side * 0.3 * wind;
@@ -415,17 +437,17 @@ export function sweepParts(target, start, end, radius) {
     if (fraction >= earliest) continue;
     earliest = fraction;
     const point = new Vec3(start.x + dx * fraction, start.y + dy * fraction, start.z + dz * fraction);
-    best = { body, point, part: part.id };
+    best = { body, point, part: part.id, fraction };
   }
   return best;
 }
 
 export function strikeContact(attacker, defender) {
   const kind = attacker.attack.kind;
-  if (kind === 'branch')
+  if (kind === 'branch' || kind === 'shovel')
     return (
       sweepParts(defender, attacker.hand, attacker.tip, 0.11) ??
-      sweepParts(defender, attacker.lastTip, attacker.tip, 0.13)
+      sweepParts(defender, attacker.lastTip, attacker.tip, kind === 'shovel' ? 0.23 : 0.13)
     );
   if (kind === 'heavy') {
     const chest = attacker.core.pointToWorldFrame(new Vec3(0, 0.21, 0.08));
@@ -452,10 +474,10 @@ export function impact(target, source, kind, contact, direction, airborne = fals
   }
   source.core.getVelocityAtWorldPoint(contact.point, velocity);
   const rush =
-    kind === 'stone'
+    profile.projectile
       ? clamp(length / 8, 0.65, 1.4)
       : 1 + clamp((velocity.x * nx + velocity.z * nz) * 0.043, -0.12, 0.3);
-  const magnitude = profile.push * rush * power * (airborne && kind !== 'stone' ? 1.14 : 1);
+  const magnitude = profile.push * rush * power * (airborne && !profile.projectile ? 1.14 : 1);
   const kick = new Vec3(nx * magnitude, power * profile.lift * (target.grounded ? 1 : 0.57), nz * magnitude);
   // Splitting the impulse transfers momentum to the trunk and twists the struck joint.
   const fraction = contact.body === target.core ? 1 : 0.81;
@@ -466,8 +488,9 @@ export function impact(target, source, kind, contact, direction, airborne = fals
     contact.point.vsub(contact.body.position, offset);
     contact.body.applyImpulse(kick.scale(1 - fraction), offset);
   }
-  if (kind !== 'stone') source.core.applyImpulse(kick.scale(-0.12));
+  if (!profile.projectile) source.core.applyImpulse(kick.scale(-0.12));
   target.stagger = Math.max(target.stagger, profile.stagger);
   target.dash = 0;
   target.attack = null;
+  return kick.length();
 }

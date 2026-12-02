@@ -1,4 +1,4 @@
-import { BOUT_SURFACES, CARGO_ROUTES, RING_Z, surfaceAt } from './world.mjs';
+import { BOUT_SURFACES, CARGO_ROUTES, JUMP_ISLAND, RING_DECK, RING_Z, surfaceAt } from './world.mjs';
 
 const midX = (s) => (s.x0 + s.x1) / 2,
   midZ = (s) => (s.z0 + s.z1) / 2;
@@ -13,8 +13,23 @@ export class CargoNavigation {
     const p = bot.player,
       q = foe.player,
       target = surfaceAt(q.x, q.z, BOUT_SURFACES);
-    const route = CARGO_ROUTES.find((r) => r.high === target || r.step === target);
     const on = surfaceAt(p.x, p.z, BOUT_SURFACES);
+    if (this.crossing && bot.grounded && on === this.crossing) this.crossing = null;
+    const toIsland = target === JUMP_ISLAND;
+    if (!this.crossing && target && (on === JUMP_ISLAND) !== toIsland && on) {
+      const bank = toIsland ? RING_DECK : JUMP_ISLAND;
+      const lip = toIsland ? bank.x1 : bank.x0, sign = toIsland ? 1 : -1;
+      const lane = midZ(JUMP_ISLAND);
+      if (Math.abs(p.z - lane) > 0.55 || (lip - p.x) * sign > 1.15)
+        return steer(p, lip - sign * 0.85, lane);
+      this.crossing = toIsland ? JUMP_ISLAND : RING_DECK;
+    }
+    if (this.crossing) {
+      const east = this.crossing === JUMP_ISLAND;
+      return steer(p, east ? midX(JUMP_ISLAND) : RING_DECK.x1 - 2, midZ(JUMP_ISLAND),
+        bot.grounded && on !== this.crossing);
+    }
+    const route = CARGO_ROUTES.find((r) => r.high === target || r.step === target);
     if (!route || q.y < target.y - 0.25 || (on === target && p.y >= target.y - 0.23)) {
       this.goal = null;
       return null;

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CargoNavigation } from '../src/cargo-navigation.mjs';
+import { CAMPAIGN, afterBattle } from '../src/campaign.mjs';
 import { BOOST_FORCE, BOOST_SECONDS, BOOST_SPEED, DrinkDrops, SIP_SECONDS } from '../src/energy.mjs';
 import { makeInput } from '../src/input.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
-import { FLOOR_GROUP, STEP, impact } from '../src/ring-physics.mjs';
+import { FLOOR_GROUP, STEP, STRIKES, impact } from '../src/ring-physics.mjs';
 import {
   BOUT_SURFACES,
   CARGO_ROUTES,
+  JUMP_ISLAND,
   RING_DECK,
   RING_Z,
   floorAt,
@@ -99,6 +101,74 @@ test('one directional jump from rest on either low platform clears the gap', () 
     ticks(bout, 20);
     assert.ok(landWithOneJump(bout, high, x, 0));
   }
+});
+
+test('both banks of the independent pontoon are reachable with one normal jump, and AI follows both ways', () => {
+  for (const east of [true, false]) {
+    const bank = east ? RING_DECK : JUMP_ISLAND, destination = east ? JUMP_ISLAND : RING_DECK;
+    const lip = east ? bank.x1 : bank.x0, sign = east ? 1 : -1;
+    const bout = startBout();
+    moveTo(bout.you, lip - sign * 0.85, bank.y, RING_Z);
+    ticks(bout, 20);
+    assert.ok(landWithOneJump(bout, destination, sign, 0));
+    const live = startBout(false);
+    moveTo(live.you, east ? destination.x0 + 2.25 : destination.x1 - 3, destination.y, RING_Z);
+    moveTo(live.bot, lip - sign * 1.6, bank.y, RING_Z + 1.0);
+    let landed = false;
+    for (let i = 0; i < 400 && live.phase === 'fight'; i++) {
+      live.advance(still, STEP);
+      const p = live.bot.player;
+      if (live.bot.grounded && surfaceAt(p.x, p.z, BOUT_SURFACES) === destination && Math.abs(p.y - destination.y) < 0.15) {
+        landed = true; break;
+      }
+    }
+    assert.ok(landed, east ? 'AI reaches pontoon' : 'AI returns to deck');
+  }
+  assert.equal(floorAt((RING_DECK.x1 + JUMP_ISLAND.x0) / 2, RING_Z, BOUT_SURFACES), -Infinity);
+});
+
+test('five campaign stages start empty-handed, use floor loot and progress only on victory', () => {
+  const layouts = new Set();
+  for (const [i, stage] of CAMPAIGN.entries()) {
+    const bout = new RingBout(seededRandom(98), 5, stage);
+    assert.equal(bout.bots.length, i + 1);
+    layouts.add(JSON.stringify([stage.weapons, stage.vehicles]));
+    assert.equal(Boolean(bout.chair), i >= 2);
+    for (const item of [...stage.weapons, ...stage.vehicles]) {
+      assert.ok(Number.isFinite(item.y));
+      assert.equal(item.y, floorAt(item.x, item.z, BOUT_SURFACES));
+    }
+    for (const fighter of [bout.you, ...bout.bots]) {
+      assert.equal(fighter.inventory.slots.length, [1, 1, 2, 2, 3][i]);
+      fighter.command('branch', still); fighter.command('stone', still);
+      assert.deepEqual([fighter.weapon, fighter.hasBranch, fighter.stones], ['fist', false, 0]);
+    }
+    for (const bot of bout.bots) bot.brain.think = () => still;
+    while (bout.phase === 'ready') bout.advance(still, STEP);
+    for (const kind of new Set(stage.weapons.map(item => item.kind))) {
+      const item = bout.groundWeapons.find(drop => drop.kind === kind);
+      if (bout.you.inventory.full) bout.advance({ ...still, commands: ['discard'] }, STEP);
+      moveTo(bout.you, item.x, item.y, item.z);
+      bout.advance({ ...still, commands: ['pickup'] }, STEP);
+      assert.equal(bout.you.weapon, kind);
+      assert.ok(!bout.groundWeapons.includes(item));
+      if (kind === 'stone') {
+        bout.advance({ ...still, commands: ['tap'] }, STEP);
+        ticks(bout, Math.ceil(STRIKES.stone.time / STEP) + 1);
+        assert.equal(bout.you.stones, 0);
+        assert.equal(bout.projectiles.filter(drop => drop.kind === 'stone').length, 1);
+      }
+    }
+    for (const bot of bout.bots) moveTo(bot, RING_DECK.x0 - 2, RING_DECK.y - 3, RING_Z);
+    ticks(bout, 10);
+    assert.equal(bout.winner, 'you');
+    assert.equal(afterBattle(stage, bout.winner).level, i === 4 ? 1 : i + 2);
+    for (const result of ['bot', 'draw']) assert.equal(afterBattle(stage, result).level, i + 1);
+    bout.reset();
+    assert.equal(bout.groundWeapons.length, stage.weapons.length);
+    assert.ok(bout.you.stones === 0 && !bout.you.hasBranch);
+  }
+  assert.equal(layouts.size, 5);
 });
 
 test('a tap just before landing on cargo triggers one jump, and a midair tap expires', () => {
@@ -200,7 +270,8 @@ test('drink drops use reachable floors, refill after a delay and stay out of rea
 test('a tap attacks with the equipped weapon; only a continuous five-second hold consumes the can', () => {
   const bout = startBout(),
     you = bout.you;
-  bout.advance({ ...still, commands: ['pickup', 'branch', 'attack'], attackHeld: true }, STEP);
+  you.inventory.take('branch');
+  bout.advance({ ...still, commands: ['pickup', 'attack'], attackHeld: true }, STEP);
   ticks(bout, 6, { ...still, attackHeld: true });
   bout.advance({ ...still, commands: ['attackUp'] }, STEP);
   assert.equal(you.attack.kind, 'branch');
@@ -358,4 +429,63 @@ test('keyboard and simultaneous touch controls distinguish hold, release and can
   emit(win, 'keydown', { code: 'Space', repeat: true });
   assert.deepEqual(input.read().commands, ['jump']);
   emit(win, 'keyup', { code: 'Space' });
+});
+
+test('a stronger hit can disarm the held weapon while the same roll keeps it after a light hit', () => {
+  for (const defender of ['you', 'bot']) {
+    const bout = startBout(), target = bout[defender], attacker = target === bout.you ? bout.bot : bout.you;
+    target.inventory.take('branch');
+    const hit = kind => bout.registerHit(attacker, target, kind,
+      { body: target.core, point: target.core.position.clone(), part: 'trunk' }, { x: 1, z: 0 });
+    bout.random = () => 0.27;
+    hit('fist');
+    assert.equal(target.weapon, 'branch');
+    hit('heavy');
+    assert.equal(target.weapon, 'fist');
+    assert.deepEqual(bout.projectiles.map(item => [item.kind, item.spent]), [['branch', true]]);
+    hit('heavy');
+    assert.equal(bout.projectiles.length, 1);
+  }
+});
+
+test('resting contacts keep the weapon, a hard landing shakes it free and it can be picked back up', () => {
+  const bout = new RingBout(seededRandom(98), 1, CAMPAIGN[0], 2), { you } = bout;
+  bout.bot.brain.think = () => still;
+  while (bout.phase === 'ready') bout.tick(still);
+  bout.drinks.cans.length = 0;
+  bout.groundWeapons = [];
+  let rolls = 0;
+  bout.random = () => { rolls++; return 0; };
+  you.inventory.take('stone');
+  you.inventory.take('branch');
+  ticks(bout, 120);
+  assert.equal(rolls, 0);
+  moveTo(you, you.player.x, you.player.y + 3.4, you.player.z);
+  ticks(bout, 190);
+  assert.equal(rolls, 1);
+  assert.deepEqual(you.inventory.slots, ['stone', null]);
+  const [drop] = bout.projectiles;
+  assert.ok(drop.kind === 'branch' && drop.spent && drop.landed);
+  moveTo(you, drop.body.position.x, RING_DECK.y, drop.body.position.z);
+  bout.advance({ ...still, commands: ['pickup'] }, STEP);
+  assert.deepEqual(you.inventory.slots, ['stone', 'branch']);
+  assert.ok(!bout.world.bodies.includes(drop.body));
+});
+
+test('discarding the drink in hand cancels drinking and leaves a recoverable can', () => {
+  const bout = startBout(), { you } = bout;
+  you.inventory.take('branch');
+  bout.advance({ ...still, commands: ['pickup', 'attack'], attackHeld: true }, STEP);
+  assert.ok(you.drinking);
+  bout.advance({ ...still, x: 1, commands: ['discard'], attackHeld: true }, STEP);
+  assert.ok(!you.hasDrink && !you.drinking && you.weapon === 'branch');
+  const [drop] = bout.projectiles;
+  assert.ok(drop.kind === 'drink' && drop.body.velocity.x > 5);
+  const before = bout.drinks.cans.length;
+  ticks(bout, 140);
+  assert.equal(bout.drinks.cans.length, before + 1);
+  const can = bout.drinks.cans.at(-1);
+  moveTo(you, can.x, can.y, can.z);
+  bout.advance({ ...still, commands: ['pickup'] }, STEP);
+  assert.ok(you.hasDrink && you.weapon === 'branch');
 });
