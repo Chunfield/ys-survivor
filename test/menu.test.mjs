@@ -213,7 +213,7 @@ test('the compiled home menu offers solo and disables the multiplayer entry with
   }
 });
 
-test('the weapon guide shows five weapons, spellcasting and the actual bolt stacking rule', async t => {
+test('the weapon guide shows six weapons, the flexible melee model and the actual bolt stacking rule', async t => {
   const { setupWeaponGuide } = await import('../src/weapon-guide.mjs');
   const previous = globalThis.document, doc = menuDocument(), get = doc.getElementById;
   globalThis.document = doc;
@@ -225,7 +225,7 @@ test('the weapon guide shows five weapons, spellcasting and the actual bolt stac
   click(get('choose-guide'));
   assert.equal(get('weapon-guide').open, true);
   const choices = get('guide-choices').children;
-  assert.deepEqual(choices.map(b => b.textContent), ['树枝', '石头', '铲子', '十字弩', '魔法书']);
+  assert.deepEqual(choices.map(b => b.textContent), ['树枝', '石头', '铲子', '十字弩', '魔法书', '八级甲']);
   assert.equal(get('guide-action').textContent, '上挑'); assert.equal(get('guide-effect').hidden, true);
   click(choices[3]); assert.equal(choices[3].attributes.get('aria-pressed'), 'true');
   assert.equal(get('guide-effect').hidden, false);
@@ -235,7 +235,11 @@ test('the weapon guide shows five weapons, spellcasting and the actual bolt stac
   assert.equal(get('guide-effect').hidden, true);
   assert.equal(get('guide-action').textContent, '长按吟唱');
   assert.match(get('guide-location').textContent, /第 4 关/);
+  click(choices[5]);
+  assert.equal(get('guide-action').textContent, '甩击');
+  assert.equal(get('guide-type').textContent, '近战');
+  assert.match(get('guide-location').textContent, /第 2 关/);
   click(get('guide-turn')); click(get('guide-back'));
   assert.equal(turns, 1); assert.equal(closes, 1); assert.equal(get('choose-guide').focused, true);
-  click(get('choose-guide')); assert.deepEqual(shown, ['shovel', 'crossbow', 'spellbook', 'spellbook']); assert.equal(loads, 1);
+  click(get('choose-guide')); assert.deepEqual(shown, ['shovel', 'crossbow', 'spellbook', 'bajijia', 'bajijia']); assert.equal(loads, 1);
 });

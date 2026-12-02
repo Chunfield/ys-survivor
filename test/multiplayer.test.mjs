@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Match } from '../server/match.mjs';
@@ -129,6 +132,29 @@ function connect(url) {
     },
   };
 }
+
+test('the running server serves the latest completed build at both game URLs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ys-arena-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pagePath = join(directory, 'index.html'), pending = join(directory, 'new.html');
+  const first = '<title>YS Brawl</title>', latest = '<title>YS Brawl · 八级甲</title>';
+  await writeFile(pagePath, first);
+  const server = await startArenaServer({ port: 0, pagePath });
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.port;
+  assert.equal(await (await fetch(url)).text(), first);
+  await writeFile(pending, latest);
+  await rename(pending, pagePath);
+  for (const path of ['/', '/index.html?mode=solo']) {
+    const page = await fetch(url + path);
+    assert.equal(page.headers.get('cache-control'), 'no-store');
+    assert.equal(await page.text(), latest);
+    const head = await fetch(url + path, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(Number(head.headers.get('content-length')), Buffer.byteLength(latest));
+    assert.equal(await head.text(), '');
+  }
+});
 
 test('six WebSocket clients share motion, damage and score; a seventh is declined and a vacant slot can rejoin', async t => {
   const server = await startArenaServer({ port: 0 });

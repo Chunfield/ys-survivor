@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
 import { Vec3 } from 'cannon-es';
@@ -6,7 +7,10 @@ import { fireBolt, advanceBolts, stickBolt, uprightHit } from '../src/bolts.mjs'
 import { makeBoltFlight, makeBoltPins } from '../src/bolt-view.mjs';
 import { advanceFireballs, castFireball } from '../src/fireballs.mjs';
 import { makeChantView, makeFireballView } from '../src/fireball-view.mjs';
+import { BajijiaFlex, makeBajijiaAnimator } from '../src/bajijia.mjs';
+import { weaponModel } from '../src/weapon-models.mjs';
 import { makeCombat } from '../src/combat.mjs';
+import { makeActor } from '../src/actor.mjs';
 import { makePracticePartners } from '../src/practice.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
 import { STEP, STRIKES } from '../src/ring-physics.mjs';
@@ -30,6 +34,67 @@ function place(fighter, x, z) {
   }
   fighter.readPose();
 }
+
+test('the molded silicone grip stays anchored while its detailed tip lags, overshoots and settles independently', () => {
+  const mesh = weaponModel('bajijia'), second = weaponModel('bajijia');
+  const geo = mesh.geometry, vertices = geo.attributes.position;
+  assert.equal(geo, second.geometry);
+  assert.equal(geo.morphAttributes.normal.length, 4);
+  const ring = [];
+  for (let i = 0; i < vertices.count; i++) {
+    const z = vertices.getZ(i);
+    if (z >= 0.5 && z < 0.518) ring.push(Math.hypot(vertices.getX(i), vertices.getY(i) - 0.084 * (z / 1.18) ** 1.8));
+  }
+  assert.ok(Math.max(...ring) - Math.min(...ring) > 0.016, 'the shaft relief has physical depth');
+  const grip = mesh.getVertexPosition(0, new THREE.Vector3()), axis = new THREE.Vector3(0, 1, 0);
+  const hand = new THREE.Vector3(1, 1.2, -2), rotation = new THREE.Quaternion(), v = new THREE.Vector3();
+  for (const hz of [30, 60, 120]) {
+    const flex = new BajijiaFlex();
+    let lowest = 0, rebound = 0;
+    for (let i = 0; i <= hz * 2; i++) {
+      const time = i / hz;
+      rotation.setFromAxisAngle(axis, Math.min(1, time * 6) * 1.8);
+      flex.step(1 / hz, hand, rotation); flex.apply(mesh);
+      lowest = Math.min(lowest, flex.bend.x);
+      if (time > 1 / 6) rebound = Math.max(rebound, flex.bend.x);
+      assert.ok(mesh.getVertexPosition(0, v).distanceTo(grip) < 1e-7);
+      mesh.getVertexPosition(geo.userData.tipVertex, v).applyQuaternion(rotation).add(hand);
+      assert.ok(v.distanceTo(flex.tip) < 1e-6, 'the physical endpoint follows the deformed mesh');
+    }
+    assert.ok(lowest < -0.5 && rebound > 0.14 && flex.bend.length() < 0.002);
+  }
+  const animate = makeBajijiaAnimator();
+  animate(mesh, 0); mesh.rotation.y = 0.8; animate(mesh, 1 / 60);
+  assert.ok(mesh.morphTargetInfluences.some(weight => weight > 0.3));
+  assert.ok(second.morphTargetInfluences.every(weight => weight === 0));
+  animate(null, 0);
+  assert.ok(mesh.morphTargetInfluences.every(weight => weight === 0));
+  mesh.position.x += 10; animate(mesh, 1 / 60);
+  assert.ok(mesh.morphTargetInfluences.every(weight => weight === 0));
+});
+
+test('the flexible melee pickup sweeps one campaign fighter, stays in hand and can be dropped at the feet', () => {
+  const bout = quietRing();
+  place(bout.you, RING_X, RING_Z); place(bout.bot, RING_X, RING_Z + 1.18);
+  bout.groundWeapons.push({ kind: 'bajijia', x: RING_X, y: bout.you.player.y, z: RING_Z });
+  bout.tick({ ...idle, commands: ['pickup'] });
+  assert.equal(bout.you.weapon, 'bajijia');
+  bout.tick({ ...idle, facing: 0, commands: ['attack'] });
+  let bend = 0;
+  for (let i = 0; i < 92; i++) {
+    bout.tick(idle);
+    bend = Math.max(bend, bout.you.bajijiaFlex.bend.length());
+  }
+  assert.ok(bend > 0.45);
+  assert.equal(bout.hits.filter(hit => hit.kind === 'bajijia').length, 1);
+  assert.equal(bout.you.weapon, 'bajijia');
+  bout.tick({ ...idle, commands: ['discard'] });
+  const drop = bout.groundWeapons.find(item => item.kind === 'bajijia');
+  assert.ok(Math.hypot(drop.x - bout.you.player.x, drop.z - bout.you.player.z) < 0.55);
+  assert.equal(bout.you.weapon, 'fist');
+  bout.tick({ ...idle, commands: ['pickup'] });
+  assert.equal(bout.you.weapon, 'bajijia');
+});
 
 test('the same shot near the edge is survivable on first hit and causes a ring-out with three embedded bolts', () => {
   function trial(prior) {
@@ -188,6 +253,45 @@ function practiceWithPartner() {
   return { scene, partners, combat, partner };
 }
 
+test('the practice doll bends the held silicone model through a J swing, hits once and puts it down relaxed', async t => {
+  const bitmap = globalThis.createImageBitmap, self = globalThis.self;
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+  t.after(() => {
+    if (self === undefined) delete globalThis.self; else globalThis.self = self;
+    if (bitmap === undefined) delete globalThis.createImageBitmap; else globalThis.createImageBitmap = bitmap;
+  });
+  const bytes = await readFile(new URL('../photo-doll.glb', import.meta.url));
+  const actor = await makeActor(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const scene = new THREE.Scene();
+  const partners = makePracticePartners(() => ({ root: new THREE.Group(), height: actor.height }));
+  partners.setCount(1);
+  const partner = partners.active[0], shove = t.mock.method(partner.mover, 'shove');
+  const combat = makeCombat(scene, actor, partners);
+  const item = combat.weapons.items.find(w => w.kind === 'bajijia');
+  const { x, z } = item.marker.position;
+  Object.assign(combat.player, { x, y: GROUND, z });
+  combat.act('pickup', idle); assert.equal(combat.weapons.heldModel, item.mesh);
+  Object.assign(combat.player, { x: -2, z: 1.85 });
+  Object.assign(partner.player, { x: -2, y: GROUND, z: 3.05 });
+  combat.step(idle, 1 / 60);
+  combat.act('attack', { ...idle, z: 1 });
+  let peak = 0;
+  for (let i = 0; i < 44; i++) {
+    combat.step(idle, 1 / 60);
+    peak = Math.max(peak, ...item.mesh.morphTargetInfluences);
+  }
+  assert.ok(peak > 0.45);
+  assert.equal(shove.mock.callCount(), 1);
+  assert.equal(shove.mock.calls[0].arguments[2], ATTACKS.bajijia.shove);
+  combat.act('discard', idle);
+  assert.equal(item.state, 'ground');
+  assert.equal(item.mesh.parent, scene);
+  assert.ok(item.mesh.morphTargetInfluences.every(weight => weight === 0));
+  combat.act('pickup', idle);
+  assert.equal(combat.weapons.heldModel, item.mesh);
+});
+
 test('practice repeated J shots stick to the partner, shove progressively harder and leave the bow equipped', () => {
   const { partners, combat, partner } = practiceWithPartner();
   const bow = combat.weapons.items.find(item => item.kind === 'crossbow');
@@ -246,8 +350,30 @@ test('the heavier weapons unlock on reachable terrain as the campaign progresses
     assert.equal(stage.weapons.some(item => item.kind === 'shovel'), i >= 1);
     assert.equal(stage.weapons.some(item => item.kind === 'crossbow'), i >= 2);
     assert.equal(stage.weapons.some(item => item.kind === 'spellbook'), i >= 3);
+    assert.equal(stage.weapons.some(item => item.kind === 'bajijia'), i >= 1);
     assert.ok(stage.weapons.every(item => WEAPON_KINDS.includes(item.kind) && Number.isFinite(item.y)));
   }
+});
+
+test('online players see the silicone pickup, its swing and a single damaging shove', () => {
+  const game = new Match(() => 0.99), a = game.join(), b = game.join();
+  const attacker = game.players.get(a), defender = game.players.get(b);
+  const step = count => { for (let i = 0; i < count; i++) game.step(1 / 60); };
+  const send = command => game.receive(a, { type: 'input', x: 0, z: 0, commands: [command] });
+  step(64);
+  const item = [...game.items.values()].find(w => w.kind === 'bajijia');
+  Object.assign(attacker.mover.player, { x: item.x, y: floorAt(item.x, item.z), z: item.z });
+  send('pickup'); step(1);
+  assert.equal(game.snapshot().players.find(p => p.slot === a).weapon, 'bajijia');
+  Object.assign(attacker.mover.player, { x: -1.2, y: GROUND, z: 2.3 });
+  Object.assign(defender.mover.player, { x: 0.1, y: GROUND, z: 2.3 });
+  attacker.heading = Math.PI / 2;
+  send('attack'); step(1);
+  assert.equal(game.snapshot().players.find(p => p.slot === a).attack.kind, 'bajijia');
+  step(52);
+  assert.equal(defender.hp, MAX_HP - ATTACKS.bajijia.damage);
+  assert.ok(defender.mover.player.x > 0.55);
+  assert.equal(attacker.inventory.weapon, 'bajijia');
 });
 
 test('a fireball sweeps its full radius, bursts on the first obstruction and hits only once', () => {

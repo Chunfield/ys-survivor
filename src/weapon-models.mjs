@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WEAPON_KINDS } from './match-rules.mjs';
+import { bajijiaModel } from './bajijia.mjs';
 
 export const BRANCH_TIP = new THREE.Vector3(0.07, 0.12, 1.09);
 export const SHOVEL_TIP = new THREE.Vector3(0, 0.04, 1.38);
@@ -126,7 +127,7 @@ function spellbookModel() {
   return book;
 }
 
-const factories = { branch: branchModel, stone: stoneModel, shovel: shovelModel, crossbow: crossbowModel, spellbook: spellbookModel };
+const factories = { branch: branchModel, stone: stoneModel, shovel: shovelModel, crossbow: crossbowModel, spellbook: spellbookModel, bajijia: bajijiaModel };
 const prototypes = new Map();
 export function weaponModel(kind) {
   if (!prototypes.has(kind)) prototypes.set(kind, factories[kind]());

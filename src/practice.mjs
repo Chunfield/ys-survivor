@@ -59,7 +59,7 @@ export function makePracticePartners(createPartner) {
       if (!touchesTarget(a, b, radius, { x: p.x, z: p.z, radius: 0.35, height: partner.visual.height }, p.y)) continue;
       partner.attack = null;
       partner.stagger = kind === 'fist' ? 0.26 : 0.42;
-      partner.mover.shove(dx, dz, kind === 'shovel' ? 11.2 : kind === 'fist' ? 5.8 : 8.6);
+      partner.mover.shove(dx, dz, ATTACKS[kind]?.shove ?? (kind === 'shovel' ? 11.2 : kind === 'fist' ? 5.8 : 8.6));
       if (kind === 'shovel' && p.grounded) { p.grounded = false; p.vy = 3.9; }
       return true;
     }

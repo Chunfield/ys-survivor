@@ -166,6 +166,10 @@ function doll(scene, pieces, clayColor, models, calm) {
       }
       held.branch.quaternion.setFromUnitVectors(shaftAxis, fighter.shaft);
       held.shovel.quaternion.setFromUnitVectors(forward, fighter.shaft);
+      if (showing === 'bajijia') {
+        held.bajijia.quaternion.setFromUnitVectors(forward, fighter.shaft);
+        fighter.bajijiaFlex?.apply(held.bajijia);
+      }
       const shot = fighter.attack?.kind === 'crossbow' ? fighter.attack.age / STRIKES.crossbow.time : 0;
       const trigger = STRIKES.crossbow.from;
       const recoil = smooth(shot, trigger, trigger + 0.045) * (1 - smooth(shot, trigger + 0.045, 0.52));

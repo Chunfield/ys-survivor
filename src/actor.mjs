@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { ATTACKS, chantProgress } from './match-rules.mjs';
+import { ATTACKS, bajijiaSwing, chantProgress } from './match-rules.mjs';
 import { makeChantView } from './fireball-view.mjs';
 import { makeWearer } from './accessories.mjs';
 
@@ -115,6 +115,12 @@ function poseActor(model, name, bounds, height, scale) {
         pitch = -0.78 + 0.51 * wind + 0.65 * strike;
         twist = -0.44 * wind + 0.52 * strike;
         guard = 0.35 + 0.65 * wind;
+      } else if (kind === 'bajijia') {
+        handX = -0.035 - 0.065 * wind + 0.19 * strike;
+        handY = 0.09 + 0.085 * wind + 0.060 * strike;
+        handZ = 0.12 - 0.08 * wind + 0.15 * strike;
+        yaw = bajijiaSwing(t); pitch = -0.30 - 0.16 * wind + 0.20 * strike;
+        twist = -0.16 * wind + 0.20 * strike; guard = 0.48;
       } else if (kind === 'shovel') {
         handX = -0.04 + 0.15 * strike; handY = 0.06 - 0.16 * wind + 0.28 * strike;
         handZ = 0.09 - 0.07 * wind + 0.23 * strike;

@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const here = (path) => new URL(path, import.meta.url);
@@ -31,7 +31,13 @@ const html = template
   .replace('__PHOTO_DOLL__', () => model.toString('base64'))
   .replace('__GAME_CODE__', () => code)
   .replace('</head>', () => '<!-- Three.js\n' + license + '\ncannon-es\n' + physicsLicense + '-->\n</head>');
-await writeFile(here('index.html'), html);
+const pending = here('.index-' + process.pid + '.tmp');
+try {
+  await writeFile(pending, html);
+  await rename(pending, here('index.html'));
+} finally {
+  await rm(pending, { force: true });
+}
 console.log(
   'Built offline game: index.html (' + (Buffer.byteLength(html) / 1024 / 1024).toFixed(2) + ' MiB)',
 );

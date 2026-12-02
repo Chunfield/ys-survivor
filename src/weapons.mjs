@@ -16,6 +16,7 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
   let inHand = null;
   function land(item, x, z) {
     item.state = 'ground';
+    if (item.kind === 'bajijia') item.mesh.morphTargetInfluences.fill(0);
     if (item.kind === 'crossbow') item.mesh.getObjectByName('Loaded bolt').visible = true;
     const point = safeDrop({ x, z }, undefined, surfaces);
     x = point.x;
@@ -37,6 +38,7 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
     ['branch-1', 'branch', -1.12, 1.54, 1.02], ['stone-1', 'stone', 1.53, 1.30, 0.32],
     ['shovel-1', 'shovel', -2.05, -0.40, -0.56], ['crossbow-1', 'crossbow', 2.70, 0.20, 0.84],
     ['spellbook-1', 'spellbook', 0.10, 3.15, -0.25],
+    ['bajijia-1', 'bajijia', -2.45, 2.70, 0.63],
     ['stone-2', 'stone', 7.0, -0.62, 1.72], ['stone-3', 'stone', -5.0, -2.70, -0.8],
   ]) {
     const radius = kind === 'stone' ? 0.35 : 0.74;
@@ -154,6 +156,7 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
   return {
     inventory, items, select, nearest, pickUp, putDown, launchHeld, throwStone, showEquipped, advanceThrows,
     get equipped() { return inventory.weapon; },
+    get heldModel() { return inHand?.mesh; },
     highlight(closest) {
       for (const item of items) item.marker.material = item === closest ? nearRing : normalRing;
     },

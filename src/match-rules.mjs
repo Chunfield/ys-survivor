@@ -9,13 +9,22 @@ export const CHANT_SECONDS = 2.5;
 const CAST_CYCLE = CHANT_SECONDS + 0.42;
 const CROSSBOW_CYCLE = 0.84 / CROSSBOW_FIRE_RATE_SCALE;
 export const ATTACKS = {
-  fist:   { duration: 0.30, from: 0.20, to: 0.65, damage: 25, reach: 0.95 },
-  branch: { duration: 0.48, from: 0.29, to: 0.70, damage: 34, reach: 1.55 },
+  fist:   { duration: 0.30, from: 0.20, to: 0.65, damage: 25, reach: 0.95, impulse: 16 },
+  branch: { duration: 0.48, from: 0.29, to: 0.70, damage: 34, reach: 1.55, impulse: 27 },
   stone:  { duration: 0.45, release: 0.52, damage: 38 },
-  shovel: { duration: 0.70, from: 0.37, to: 0.71, damage: 39, reach: 1.82 },
+  shovel: { duration: 0.70, from: 0.37, to: 0.71, damage: 39, reach: 1.82, impulse: 45 },
   crossbow: { duration: CROSSBOW_CYCLE, release: 0.252 / CROSSBOW_CYCLE, damage: 10 },
   spellbook: { duration: CAST_CYCLE, release: CHANT_SECONDS / CAST_CYCLE, damage: 32 },
+  bajijia: { duration: 0.62, from: 0.34, to: 0.76, damage: 29, reach: 1.52, impulse: 30, shove: 7.6 },
 };
+// Wrist yaw for the wind-up, flick and follow-through of the flexible melee weapon.
+export function bajijiaSwing(progress) {
+  function ease(start, end) {
+    const t = Math.max(0, Math.min(1, (progress - start) / (end - start)));
+    return t * t * (3 - 2 * t);
+  }
+  return -0.32 - 0.98 * ease(0, 0.27) + 2.48 * ease(0.29, 0.61) - 1.50 * ease(0.67, 1);
+}
 export const BOLT_STACK_LIMIT = 6, BOLT_STACK_BONUS = 0.25;
 export function chantProgress(kind, progress) {
   const release = ATTACKS.spellbook.release;
@@ -47,6 +56,11 @@ export const WEAPONS = {
     name: '魔法书', action: '长按吟唱', category: '魔法',
     description: '站稳后按住 J 原地吟唱 2.5 秒，蓄满自动释放火球，把命中的对手向前上方轰飞。提前松手会取消吟唱。',
     center: 0.12, ground: 0.085, box: [0.31, 0.09, 0.21],
+  },
+  bajijia: {
+    name: '八级甲', action: '甩击', category: '近战',
+    description: '肉色硅胶假阳具，表面带有凸起的环纹和分叉纹路。挥腕横甩时，柔软的前端会慢半拍扫过，收手后还会回弹。',
+    center: 0.50, ground: 0.178, box: [0.16, 0.16, 0.68],
   },
 };
 export const WEAPON_KINDS = Object.keys(WEAPONS).filter(kind => kind !== 'fist');

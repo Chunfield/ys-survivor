@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CAMPAIGN } from './campaign.mjs';
 import { WEAPONS, WEAPON_KINDS, BOLT_STACK_BONUS, BOLT_STACK_LIMIT } from './match-rules.mjs';
 import { weaponModel } from './weapon-models.mjs';
+import { makeBajijiaAnimator } from './bajijia.mjs';
 
 function makePreview(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
@@ -13,17 +14,22 @@ function makePreview(canvas) {
   const light = new THREE.DirectionalLight(0xffebcc, 2);
   light.position.set(-2, 5, 3);
   scene.add(mount, light, new THREE.HemisphereLight(0xfff4dc, 0x9ab4b4, 1.85));
-  let active = false, current, frame = 0, pointer = null, lastX = 0, radius = 1;
+  const bendWeapon = makeBajijiaAnimator();
+  let active = false, current, model, frame = 0, lastTime = 0, pointer = null, lastX = 0, radius = 1;
   function redraw() {
     if (!active || frame) return;
-    frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(time => {
       frame = 0;
       const w = canvas.clientWidth, h = canvas.clientHeight;
       if (!w || !h) return;
       const size = radius * 1.14, ratio = w / h;
       camera.top = Math.max(size, size / ratio); camera.bottom = -camera.top;
       camera.right = camera.top * ratio; camera.left = -camera.right;
-      camera.updateProjectionMatrix(); renderer.setSize(w, h, false); renderer.render(scene, camera);
+      camera.updateProjectionMatrix(); renderer.setSize(w, h, false);
+      const settling = current === 'bajijia' && bendWeapon(model, Math.min(0.04, (time - lastTime) / 1000));
+      lastTime = time;
+      renderer.render(scene, camera);
+      if (settling) redraw();
     });
   }
   function turn(angle) { mount.rotation.y += angle; redraw(); }
@@ -43,8 +49,10 @@ function makePreview(canvas) {
     show(kind) {
       active = true;
       if (current !== kind) {
+        bendWeapon(null, 0);
         current = kind; mount.clear();
-        const model = weaponModel(kind), bounds = new THREE.Box3().setFromObject(model);
+        model = weaponModel(kind);
+        const bounds = new THREE.Box3().setFromObject(model, true);
         model.position.sub(bounds.getCenter(new THREE.Vector3()));
         radius = bounds.getBoundingSphere(new THREE.Sphere()).radius;
         mount.rotation.y = -0.38; mount.add(model);
@@ -54,6 +62,7 @@ function makePreview(canvas) {
     turn() { turn(Math.PI / 4); },
     close() {
       active = false; cancelAnimationFrame(frame); frame = 0;
+      bendWeapon(null, 0);
       if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
       pointer = null;
     },

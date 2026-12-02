@@ -4,6 +4,7 @@ import { makeMover } from './motion.mjs';
 import { Jetpack } from './jetpack.mjs';
 import { makeWeapons } from './weapons.mjs';
 import { BRANCH_TIP, SHOVEL_TIP } from './weapon-models.mjs';
+import { makeBajijiaAnimator } from './bajijia.mjs';
 import { advanceBolts, fireBolt, uprightHit } from './bolts.mjs';
 import { makeBoltFlight } from './bolt-view.mjs';
 import { advanceFireballs, castFireball } from './fireballs.mjs';
@@ -17,6 +18,7 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
   const jetpack = new Jetpack({ x: START.x - 3.9, z: START.z + 1.35 }, PRACTICE_SURFACES);
   const weapons = makeWeapons(scene, actor.grip, PRACTICE_SURFACES, capacity);
   const target = makePracticeTarget(scene);
+  const bendWeapon = makeBajijiaAnimator();
   const palm = new THREE.Vector3(), tip = new THREE.Vector3(), lastPalm = new THREE.Vector3(), lastTip = new THREE.Vector3();
   let heading = actor.root.rotation.y, attack = null, buffered = false, nextLeft = false;
   const bolts = [], flights = makeBoltFlight(scene);
@@ -50,7 +52,11 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
   function readHand() {
     const hand = attack?.left ? actor.leftPalm : actor.grip;
     hand.getWorldPosition(palm);
-    hand.localToWorld(tip.copy(attack?.kind === 'shovel' ? SHOVEL_TIP : BRANCH_TIP));
+    if (attack?.kind === 'bajijia') {
+      const mesh = weapons.heldModel;
+      mesh.getVertexPosition(mesh.geometry.userData.tipVertex, tip);
+      mesh.localToWorld(tip);
+    } else hand.localToWorld(tip.copy(attack?.kind === 'shovel' ? SHOVEL_TIP : BRANCH_TIP));
   }
   function face(input) {
     if (input.x || input.z) heading = Math.atan2(input.x, input.z);
@@ -115,6 +121,7 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
       lastPalm.copy(palm); lastTip.copy(tip);
     }
     actor.tick(player, player.y, heading, travel, dt, weapons.equipped, attack);
+    bendWeapon(weapons.equipped === 'bajijia' ? weapons.heldModel : null, dt);
     weapons.advanceThrows(dt, target.hit, partners?.hit);
     if (bolts.length) advanceBolts(bolts, dt, PRACTICE_SURFACES, trace, arrowHit);
     if (fireballs.length) advanceFireballs(fireballs, dt, PRACTICE_SURFACES, trace, (ball, hit) => {
@@ -137,7 +144,7 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
       } else if (!attack.hit && attack.progress >= timing.from && attack.progress <= timing.to) {
         const dx = Math.sin(heading), dz = Math.cos(heading);
         const a = attack.kind === 'fist' ? lastPalm : palm, b = attack.kind === 'fist' ? palm : tip;
-        const radius = attack.kind === 'shovel' ? 0.19 : attack.kind === 'fist' ? 0.14 : 0.075;
+        const radius = attack.kind === 'shovel' ? 0.19 : attack.kind === 'branch' ? 0.075 : 0.14;
         attack.hit = partners?.hit(a, b, radius, dx, dz, attack.kind) ||
           (attack.kind !== 'fist' && partners?.hit(lastTip, tip, radius, dx, dz, attack.kind));
         if (!attack.hit && (touchesTarget(a, b, radius) || (attack.kind !== 'fist' && touchesTarget(lastTip, tip, radius)))) {

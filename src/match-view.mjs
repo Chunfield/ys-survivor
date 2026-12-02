@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { weaponModels } from './weapon-models.mjs';
 import { makeBoltFlight, makeBoltPins } from './bolt-view.mjs';
 import { makeFireballView } from './fireball-view.mjs';
+import { makeBajijiaAnimator } from './bajijia.mjs';
 import { ATTACKS, SLOT_COLORS, WEAPONS, WEAPON_KINDS, MAX_HP } from './match-rules.mjs';
 import { START, GROUND, RESIDENT, floorAt, surfaceAt } from './world.mjs';
 import { makePracticeTarget } from './scenery.mjs';
@@ -37,7 +38,7 @@ export function makeMatchView(scene, actor, createActor, resident, hud) {
     doll.grip.add(...Object.values(held));
     const pins = makeBoltPins(() => doll.body);
     scene.add(doll.root, ring);
-    return { doll, ring, held, pins, text, label, fill, pos: new THREE.Vector3(), life: -1, latest: null };
+    return { doll, ring, held, pins, text, label, fill, bendWeapon: makeBajijiaAnimator(), pos: new THREE.Vector3(), life: -1, latest: null };
   }
   function remove(view) {
     view.label.remove(); view.ring.removeFromParent(); view.doll.root.removeFromParent();
@@ -108,6 +109,7 @@ export function makeMatchView(scene, actor, createActor, resident, hud) {
       const body = { ...p, x: pos.x, y: pos.y, z: pos.z };
       const pose = p.attack && { ...p.attack, progress: Math.min(1, p.attack.progress + flightTime / ATTACKS[p.attack.kind].duration) };
       v.doll.tick(body, pos.y, p.heading, Math.hypot(pos.x - x, pos.z - z), dt, p.weapon, pose);
+      v.bendWeapon(p.hp && p.weapon === 'bajijia' ? v.held.bajijia : null, dt);
       if (id === own) Object.assign(local, body);
       const surface = surfaceAt(pos.x, pos.z);
       v.ring.visible = !!p.hp && !!surface;

@@ -3,7 +3,8 @@ import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floo
 import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
 import { JET_AIR_SPEED } from './jetpack.mjs';
 import { SLOT_COMMANDS, WeaponInventory, isWeapon } from './inventory.mjs';
-import { ATTACKS, BOLT_IMPACT_GAIN, FIREBALL } from './match-rules.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, FIREBALL, bajijiaSwing } from './match-rules.mjs';
+import { BajijiaFlex } from './bajijia.mjs';
 
 export const STEP = 1 / 90;
 // Measured with the articulated fighter pushing against the 1.68 m cargo wall.
@@ -20,9 +21,11 @@ export const HEAVY_COOLDOWN = 3, HEAVY_MISS_RECOVERY = 0.65;
 export const STRIKES = {
   fist: { time: 0.35, from: 0.3, to: 0.72, damage: ATTACKS.fist.damage, push: 32, lift: 5, stagger: 0.2, feedback: 0.35 },
   heavy: { time: 0.88, from: 0.46, to: 0.67, damage: 45, push: 55, lift: 14, stagger: 0.57, feedback: 0.82 },
-  branch: { time: 0.59, from: 0.32, to: 0.77, damage: ATTACKS.branch.damage, push: 51, lift: 12, stagger: 0.52, feedback: 0.7 },
+  branch: { time: 0.59, from: 0.32, to: 0.77, damage: ATTACKS.branch.damage, push: 51, lift: 12, stagger: 0.52, feedback: 0.7, shaftRadius: 0.11, tipRadius: 0.13 },
+  bajijia: { time: ATTACKS.bajijia.duration, from: ATTACKS.bajijia.from, to: ATTACKS.bajijia.to,
+    damage: ATTACKS.bajijia.damage, push: 44, lift: 9, stagger: 0.37, feedback: 0.56, shaftRadius: 0.14, tipRadius: 0.16 },
   stone: { time: 0.53, from: 0.51, to: 0.51, projectile: true, damage: ATTACKS.stone.damage, push: 26, lift: 5, stagger: 0.34, feedback: 0.5 },
-  shovel: { time: 0.75, from: 0.38, to: 0.73, damage: ATTACKS.shovel.damage, push: 56, lift: 27, stagger: 0.57, feedback: 0.78 },
+  shovel: { time: 0.75, from: 0.38, to: 0.73, damage: ATTACKS.shovel.damage, push: 56, lift: 27, stagger: 0.57, feedback: 0.78, shaftRadius: 0.11, tipRadius: 0.23 },
   crossbow: { time: ATTACKS.crossbow.duration, from: ATTACKS.crossbow.release },
   bolt: { projectile: true, damage: ATTACKS.crossbow.damage, push: 25 * BOLT_IMPACT_GAIN, lift: 6 * BOLT_IMPACT_GAIN, stagger: 0.29, feedback: 0.48 },
   spellbook: { time: ATTACKS.spellbook.duration, from: ATTACKS.spellbook.release },
@@ -55,6 +58,7 @@ export const LIMBS = [
   })),
 ];
 const UP = new Vec3(0, 1, 0);
+const forwardAxis = new Vec3(0, 0, 1);
 const desired = new Quaternion(),
   local = new Quaternion(),
   inv = new Quaternion(),
@@ -184,7 +188,7 @@ export class Puppet {
     this.readPose();
   }
 
-  readPose() {
+  readPose(dt = 0) {
     const p = this.core.position;
     this.player.x = p.x;
     this.player.y = p.y - LIMBS[0].center[1];
@@ -196,13 +200,22 @@ export class Puppet {
     arm.pointToWorldFrame(offset.set(left ? 0.068 : -0.068, -0.22, 0.04), this.hand);
     const attack = this.attack;
     const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
-    const sweep = attack?.kind === 'branch' ? -0.92 * smooth(0, 0.29, t) + 2.0 * smooth(0.29, 0.76, t) : -0.22;
-    const shovel = (attack?.kind ?? this.weapon) === 'shovel';
+    const kind = attack?.kind ?? this.weapon, shovel = kind === 'shovel';
+    const sweep = kind === 'bajijia' ? bajijiaSwing(t) :
+      attack?.kind === 'branch' ? -0.92 * smooth(0, 0.29, t) + 2.0 * smooth(0.29, 0.76, t) : -0.22;
     const rise = shovel ? 0.24 - 0.60 * smooth(0, 0.36, t) + 1.06 * smooth(0.37, 0.68, t) : 0.18;
     this.core.quaternion.vmult(offset.set(Math.sin(sweep), rise, Math.cos(sweep)), this.shaft);
     this.shaft.normalize();
-    this.shaft.scale(shovel ? 1.38 : 1.08, this.tip);
-    this.hand.vadd(this.tip, this.tip);
+    if (kind === 'bajijia') {
+      this.bajijiaFlex ??= new BajijiaFlex();
+      local.setFromVectors(forwardAxis, this.shaft);
+      this.bajijiaFlex.step(dt, this.hand, local);
+      this.tip.copy(this.bajijiaFlex.tip);
+    } else {
+      if (this.bajijiaFlex) this.bajijiaFlex.ready = false;
+      this.shaft.scale(shovel ? 1.38 : 1.08, this.tip);
+      this.hand.vadd(this.tip, this.tip);
+    }
   }
 
   get attackPower() {
@@ -419,6 +432,9 @@ export class Puppet {
           rx = part.id === 'rightArm' ? -1.05 - 0.38 * gather : -0.48 - 0.78 * gather - 1.12 * cast;
           ry = -part.side * (0.32 + 0.27 * gather);
           if (part.id === 'leftArm') rz = gather * 0.19 * Math.sin(t * Math.PI * 4);
+        } else if ((attack?.kind ?? this.weapon) === 'bajijia' && part.id === 'rightArm') {
+          rx -= 0.36 - 0.37 * wind + 1.06 * swing;
+          ry = 0.78 * bajijiaSwing(t); rz = -0.15 - 0.28 * wind;
         } else if (attack?.kind === 'shovel') {
           rx -= (part.side < 0 ? 0.24 * wind + 2.08 * swing : 0.48 + 0.78 * swing);
           ry = part.side * (0.37 - 0.54 * swing);
@@ -481,10 +497,11 @@ export function sweepParts(target, start, end, radius) {
 
 export function strikeContact(attacker, defender) {
   const kind = attacker.attack.kind;
-  if (kind === 'branch' || kind === 'shovel')
+  const strike = STRIKES[kind];
+  if (strike.shaftRadius)
     return (
-      sweepParts(defender, attacker.hand, attacker.tip, 0.11) ??
-      sweepParts(defender, attacker.lastTip, attacker.tip, kind === 'shovel' ? 0.23 : 0.13)
+      sweepParts(defender, attacker.hand, attacker.tip, strike.shaftRadius) ??
+      sweepParts(defender, attacker.lastTip, attacker.tip, strike.tipRadius)
     );
   if (kind === 'heavy') {
     const chest = attacker.core.pointToWorldFrame(new Vec3(0, 0.21, 0.08));

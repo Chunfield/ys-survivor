@@ -1,7 +1,7 @@
 import { makeMover } from '../src/motion.mjs';
 import { normalizeLook } from '../src/appearance.mjs';
 import { WATER, GROUND, TARGET, RESIDENT, DOCK_SURFACES, targetEntry, blockedAt, dropAtFeet, floorAt, safeDrop, touchesTarget } from '../src/world.mjs';
-import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, FIREBALL, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, FIREBALL, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE, bajijiaSwing } from '../src/match-rules.mjs';
 
 import { fireBolt, advanceBolts, stickBolt, uprightAnchor, uprightHit } from '../src/bolts.mjs';
 import { advanceFireballs, castFireball } from '../src/fireballs.mjs';
@@ -95,6 +95,7 @@ export class Match {
     const weapons = ['branch', 'stone', 'branch', 'shovel', 'crossbow', 'stone'];
     for (const [i, spawn] of SPAWNS.entries()) this.putOnGround(weapons[i], spawn.x, spawn.z);
     this.putOnGround('spellbook', 0.25, -3.35);
+    this.putOnGround('bajijia', -2.65, 2.6);
   }
   join(look, capacity = 1) {
     if (this.players.size >= CAPACITY) return null;
@@ -228,7 +229,8 @@ export class Match {
     const rules = ATTACKS[a.kind], body = p.mover.player;
     a.age += dt;
     a.progress = Math.min(1, a.age / rules.duration);
-    const dx = Math.sin(p.heading), dz = Math.cos(p.heading);
+    const angle = a.kind === 'bajijia' ? p.heading + bajijiaSwing(a.progress - 0.09) : p.heading;
+    const dx = Math.sin(angle), dz = Math.cos(angle);
     if (rules.release !== undefined && !a.spent && a.progress + 1e-9 >= rules.release) {
       a.spent = true;
       if (a.kind === 'stone') this.launch(p, p.heading, 8.2, 2.5, true);
@@ -250,8 +252,9 @@ export class Match {
       if (nearest) {
         a.spent = true;
         const closing = Math.max(0, dx * body.vx + dz * body.vz);
-        const impulse = (a.kind === 'shovel' ? 45 : a.kind === 'branch' ? 27 : 16) + closing * 2;
+        const impulse = rules.impulse + closing * 2;
         this.damage(nearest, p, rules.damage, impulse, dx, dz);
+        if (rules.shove && nearest.hp) this.push(nearest, p, dx, dz, rules.shove);
         if (a.kind === 'shovel' && nearest.hp) {
           this.push(nearest, p, dx, dz, 10);
           const body = nearest.mover.player;

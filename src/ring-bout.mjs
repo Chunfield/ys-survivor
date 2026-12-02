@@ -149,6 +149,7 @@ class SparringAI {
       const push = bot.canHeavy && (threatened || punish || this.turn % 3 === 0) && d < 1.38;
       if (push) commands.push('heavy');
       else if (bot.inventory.slots.includes('shovel')) commands.push('shovel', 'tap');
+      else if (bot.inventory.slots.includes('bajijia')) commands.push('bajijia', 'tap');
       else if (bot.hasBranch && (weapons || punish || this.turn % 3 === 0)) commands.push('branch', 'tap');
       else commands.push('fist', 'tap');
       this.wait = push ? 1.08 : 0.54 + 0.10 * Math.sin(this.time * 2 + this.slot);
@@ -468,7 +469,7 @@ export class RingBout {
           (c.bi === this.deck && c.bj.collisionFilterGroup === f.group && c.ni.y > 0.52) ||
           (c.bj === this.deck && c.bi.collisionFilterGroup === f.group && c.ni.y < -0.52),
       );
-      f.readPose();
+      f.readPose(STEP);
     }
     const rams = this.chair?.contacts(this.deck, this.activeBots) ?? [];
     if (this.you.seated) this.you.grounded = this.chair.grounded;

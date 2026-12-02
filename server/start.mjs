@@ -1,5 +1,6 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,16 +11,23 @@ import { Match } from './match.mjs';
 const entry = new URL('../index.html', import.meta.url);
 const STEP = 1 / 60;
 
-export async function startArenaServer({ host = '127.0.0.1', port = 4173 } = {}) {
-  const page = await readFile(entry), rooms = new Map();
-  const httpServer = http.createServer((req, res) => {
+export async function startArenaServer({ host = '127.0.0.1', port = 4173, pagePath = entry } = {}) {
+  await access(pagePath, constants.R_OK);
+  const rooms = new Map();
+  const httpServer = http.createServer(async (req, res) => {
     let url;
     try { url = new URL(req.url, 'http://localhost'); }
     catch { res.writeHead(400).end(); return; }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
     if (url.pathname !== '/' && url.pathname !== '/index.html') { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': page.length, 'Cache-Control': 'no-store' });
-    res.end(req.method === 'HEAD' ? undefined : page);
+    try {
+      const page = req.method === 'GET' ? await readFile(pagePath) : undefined;
+      const size = page?.length ?? (await stat(pagePath)).size;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': size, 'Cache-Control': 'no-store' });
+      res.end(page);
+    } catch {
+      res.writeHead(503, { 'Cache-Control': 'no-store' }).end();
+    }
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
   function send(ws, data) {
