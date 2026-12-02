@@ -2,7 +2,7 @@ import { Body, Box, ConeTwistConstraint, Quaternion, Sphere, Vec3, World } from 
 import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floorAt } from './world.mjs';
 import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
 import { SLOT_COMMANDS, WeaponInventory, isWeapon } from './inventory.mjs';
-import { ATTACKS, BOLT_IMPACT_GAIN, WEAPONS } from './match-rules.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, FIREBALL } from './match-rules.mjs';
 
 export const STEP = 1 / 90;
 // Measured with the articulated fighter pushing against the 1.68 m cargo wall.
@@ -24,9 +24,8 @@ export const STRIKES = {
   shovel: { time: 0.75, from: 0.38, to: 0.73, damage: ATTACKS.shovel.damage, push: 56, lift: 27, stagger: 0.57, feedback: 0.78 },
   crossbow: { time: ATTACKS.crossbow.duration, from: ATTACKS.crossbow.release },
   bolt: { projectile: true, damage: ATTACKS.crossbow.damage, push: 25 * BOLT_IMPACT_GAIN, lift: 6 * BOLT_IMPACT_GAIN, stagger: 0.29, feedback: 0.48 },
-  thrownShovel: { projectile: true, damage: WEAPONS.shovel.toss.damage, push: 34, lift: 8, stagger: 0.37, feedback: 0.58 },
-  thrownCrossbow: { projectile: true, damage: WEAPONS.crossbow.toss.damage, push: 23, lift: 4, stagger: 0.23, feedback: 0.4 },
-  thrownBranch: { projectile: true, damage: WEAPONS.branch.toss.damage, push: 30, lift: 5, stagger: 0.32, feedback: 0.5 },
+  spellbook: { time: ATTACKS.spellbook.duration, from: ATTACKS.spellbook.release },
+  fireball: { projectile: true, damage: ATTACKS.spellbook.damage, push: FIREBALL.impulse, lift: 38, stagger: 0.7, feedback: 1 },
   ram: { damage: 52, push: 68, lift: 16, stagger: 0.78, feedback: 1 },
 };
 
@@ -217,6 +216,7 @@ export class Puppet {
   get locked() {
     return !!this.attack || this.heavyRecovery > 0 || this.stagger > 0.08 || this.upright < 0.52;
   }
+  get chanting() { return this.attack?.kind === 'spellbook' && !this.attack.released; }
   get canHeavy() {
     if (this.out || this.locked || this.seated || this.heavyCooldown > 0 || this.dash > 0 ||
         this.jumpLock > 0 || Math.abs(this.core.velocity.y) >= 1.2) return false;
@@ -247,6 +247,10 @@ export class Puppet {
     }
   }
   command(action, input) {
+    if (this.chanting && (action === 'cancelHold' || action === 'attackUp')) {
+      this.finishAttack();
+      return;
+    }
     if (action === 'cancelHold') {
       this.stopDrinking();
       return;
@@ -258,7 +262,7 @@ export class Puppet {
       action = 'tap';
     }
     if (this.locked || this.out) return;
-    if (action === 'attack' && this.hasDrink) {
+    if (action === 'attack' && this.hasDrink && this.weapon !== 'spellbook') {
       this.drinking = true;
       this.attackHand = 'rightArm';
       return;
@@ -291,6 +295,11 @@ export class Puppet {
       this.attackHand = 'rightArm';
     } else if (action === 'attack' || action === 'heavy' || action === 'tap') {
       const kind = action === 'heavy' ? 'heavy' : this.weapon;
+      if (kind === 'spellbook') {
+        if (!input.attackHeld || this.seated || !(this.grounded || this.groundGrace > 0)) return;
+        this.dash = this.jumpBuffer = 0;
+        for (const body of Object.values(this.parts)) { body.velocity.x = 0; body.velocity.z = 0; }
+      }
       if (kind === 'heavy') {
         if (!this.canHeavy) return;
         this.heavyCooldown = HEAVY_COOLDOWN;
@@ -310,10 +319,12 @@ export class Puppet {
         airborne: !this.grounded,
         power: this.attackPower,
       };
+      if (kind === 'spellbook') this.attack.anchor = { x: this.core.position.x, z: this.core.position.z };
     }
   }
 
   drive(input, dt) {
+    if (this.chanting && (!input.attackHeld || (!this.grounded && this.groundGrace <= 0))) this.finishAttack();
     this.disarmCooldown = Math.max(0, this.disarmCooldown - dt);
     this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
     this.heavyRecovery = Math.max(0, this.heavyRecovery - dt);
@@ -329,9 +340,9 @@ export class Puppet {
     }
     this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     this.dash = Math.max(0, this.dash - dt);
-    const moving = Math.hypot(input.x, input.z);
+    const moving = this.chanting ? 0 : Math.hypot(input.x, input.z);
     const braced = this.stagger <= 0.03;
-    if (!this.seated && !this.attack && braced && (moving || input.facing !== undefined)) {
+    if (!this.seated && (!this.attack || this.attack.kind === 'crossbow') && braced && (moving || input.facing !== undefined)) {
       const aim = input.facing ?? Math.atan2(input.x, input.z);
       this.heading += clamp(
         Math.atan2(Math.sin(aim - this.heading), Math.cos(aim - this.heading)),
@@ -346,7 +357,8 @@ export class Puppet {
     const swing = smooth(windEnd - 0.04, windEnd + 0.23, t) * (1 - smooth(0.75, 1, t));
     const wind = smooth(0, windEnd - 0.09, t) * (1 - smooth(windEnd - 0.04, windEnd + 0.16, t));
     const fatigue = clamp(1 - this.stagger * 2.4, 0.06, 1);
-    const speed = (this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 : attack ? 2.45 : 4.65) * this.speedScale;
+    const speed = (this.chanting ? 0 : this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 :
+      attack && attack.kind !== 'crossbow' ? 2.45 : 4.65) * this.speedScale;
     let ax = input.x / Math.max(1, moving),
       az = input.z / Math.max(1, moving);
     if (this.dash > 0) {
@@ -356,16 +368,20 @@ export class Puppet {
     const grip = (braced ? 1 : 0.08) * (this.grounded ? 1 : 0.32);
     const v = this.core.velocity;
     driveForce.set(ax * speed - v.x, 0, az * speed - v.z);
+    if (this.chanting) {
+      driveForce.x += (attack.anchor.x - this.core.position.x) * 9;
+      driveForce.z += (attack.anchor.z - this.core.position.z) * 9;
+    }
     const gain = Math.min(66, 230 / Math.max(0.01, driveForce.length())) * grip;
     driveForce.scale(gain, driveForce);
     if (!this.seated) this.core.applyForce(driveForce, offset.set(0, this.grounded ? -0.51 : 0, 0));
-    if (!this.seated && attack && !attack.lunged && t >= windEnd && !['stone', 'crossbow'].includes(attack.kind)) {
+    if (!this.seated && attack && !attack.lunged && t >= windEnd && ATTACKS[attack.kind]?.release === undefined) {
       const push = attack.kind === 'heavy' ? 18 : attack.kind === 'shovel' ? 16 : attack.kind === 'branch' ? 14 : 10;
       this.core.applyImpulse(new Vec3(Math.sin(this.heading) * push, 0, Math.cos(this.heading) * push));
       attack.lunged = true;
     }
     this.phase += dt * Math.min(14, Math.hypot(v.x, v.z) * 3.2);
-    const gait = Math.sin(this.phase) * Math.min(1, moving) * (attack ? 0.33 : 1);
+    const gait = Math.sin(this.phase) * Math.min(1, moving) * (attack && attack.kind !== 'crossbow' ? 0.33 : 1);
     const pitch = this.heavyRecovery > 0 ? 0.28 : this.dash > 0 ? 0.2 : attack?.kind === 'heavy' ? -0.15 * wind + 0.35 * swing : 0.07 * moving;
     desired.setFromEuler(pitch, this.heading, 0, 'YXZ');
     poseMuscle(this.core, desired, 193 * fatigue, 20 * (0.26 + 0.74 * fatigue));
@@ -380,8 +396,18 @@ export class Puppet {
           ry = 0.48;
           rz = 0.15;
         } else if ((attack?.kind ?? this.weapon) === 'crossbow') {
-          rx = part.side < 0 ? -1.04 + 0.22 * swing : -0.86;
-          ry = -part.side * 0.31; rz = part.side * 0.10;
+          const release = STRIKES.crossbow.from;
+          const recoil = smooth(release, release + 0.04, t) * (1 - smooth(release + 0.04, 0.51, t));
+          const reload = smooth(0.47, 0.65, t) * (1 - smooth(0.73, 0.94, t));
+          rx = part.side < 0 ? -1.10 - 0.19 * recoil : -0.98 + 0.30 * reload;
+          ry = -part.side * (0.31 + 0.14 * reload); rz = part.side * 0.10;
+        } else if ((attack?.kind ?? this.weapon) === 'spellbook') {
+          const release = STRIKES.spellbook.from;
+          const gather = Math.min(1, t / release) * (1 - smooth(release, 1, t));
+          const cast = smooth(release - 0.012, release + 0.032, t) * (1 - smooth(release + 0.052, 1, t));
+          rx = part.id === 'rightArm' ? -1.05 - 0.38 * gather : -0.48 - 0.78 * gather - 1.12 * cast;
+          ry = -part.side * (0.32 + 0.27 * gather);
+          if (part.id === 'leftArm') rz = gather * 0.19 * Math.sin(t * Math.PI * 4);
         } else if (attack?.kind === 'shovel') {
           rx -= (part.side < 0 ? 0.24 * wind + 2.08 * swing : 0.48 + 0.78 * swing);
           ry = part.side * (0.37 - 0.54 * swing);

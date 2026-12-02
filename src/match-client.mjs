@@ -1,7 +1,7 @@
-import { CAPACITY, WIN_SCORE, MAX_HP, SLOT_COLORS } from './match-rules.mjs';
+import { CAPACITY, WIN_SCORE, MAX_HP, SLOT_COLORS, chantProgress } from './match-rules.mjs';
 import { makeMatchView } from './match-view.mjs';
 import { WEAPONS } from './weapons.mjs';
-import { makeWeaponBelt } from './weapon-belt.mjs';
+import { groundPickupLabel, makePickupPrompt, makeWeaponBelt, showAttackAction } from './weapon-belt.mjs';
 import { newRoomCode, roomURL } from './menu.mjs';
 
 import { readUnlockedSlots } from './campaign.mjs';
@@ -12,8 +12,8 @@ function text(node, value) { if (node.textContent !== value) node.textContent = 
 function makeMatchHud(room, hud) {
   const panel = byId('match-panel'), notice = byId('match-notice'), size = byId('room-size');
   const vitality = byId('self-health'), sizeText = byId('health-text'), selfLabel = byId('self-label');
-  const updateBelt = makeWeaponBelt(hud), attack = byId('attack'), pickup = byId('pickup');
-  const attackLabel = attack.querySelector('.label'), pickupLabel = pickup.querySelector('.label');
+  const updateBelt = makeWeaponBelt(hud), attack = byId('attack');
+  const attackLabel = attack.querySelector('.label'), showPickup = makePickupPrompt(byId('pickup'));
   const scores = byId('score-list');
   let scoreKey = '';
   panel.hidden = false;
@@ -24,7 +24,7 @@ function makeMatchHud(room, hud) {
     text(notice, '正在连接房间…'); text(size, '0/' + CAPACITY);
     vitality.value = 0; text(selfLabel, 'YS'); text(sizeText, '—');
     scores.replaceChildren(); scoreKey = '';
-    pickup.hidden = true; attack.disabled = true;
+    showPickup(); attack.disabled = true;
     updateBelt({ slots: Array(readUnlockedSlots()).fill(null), selected: -1 }, true);
   }
   function apply(state, own) {
@@ -42,11 +42,13 @@ function makeMatchHud(room, hud) {
     const active = !!p.hp && state.phase !== 'finished';
     attack.disabled = !active || state.phase !== 'playing';
     attack.classList.toggle('striking', !!p.attack);
-    text(attackLabel, WEAPONS[p.weapon].action);
+    showAttackAction(attack, attackLabel, WEAPONS[p.weapon].action, chantProgress(p.attack?.kind, p.attack?.progress));
     updateBelt(p, !active || !!p.attack);
-    pickup.hidden = !active || !!p.attack || !p.pickup;
-    pickup.disabled = p.pickup === 'full';
-    if (p.pickup) text(pickupLabel, p.pickup === 'full' ? '武器栏已满' : p.pickup === 'refill' ? '补充石头' : '拾取' + WEAPONS[p.pickup].name);
+    if (active && !p.attack) {
+      const full = p.slots.every(Boolean), near = p.pickup;
+      const tap = !near ? '' : near === 'full' ? '武器栏已满' : near === 'refill' ? '补充石头' : groundPickupLabel(near, full, p.weapon);
+      showPickup(tap, p.weapon === 'fist' ? '' : WEAPONS[p.weapon].name, near !== 'full' && !(full && p.weapon === 'fist'));
+    } else showPickup();
     const ranked = [...state.players].sort((a, b) => b.score - a.score || a.slot - b.slot);
     const key = ranked.map(p => p.slot + '.' + p.score).join('-');
     if (key !== scoreKey) {
@@ -65,7 +67,7 @@ function makeMatchHud(room, hud) {
 export function makeOnlineSession({ scene, actor, createActor, resident, hud, room, resetInput, look }) {
   const view = makeMatchView(scene, actor, createActor, resident, hud), board = makeMatchHud(room, hud);
   const errorBox = byId('match-error'), errorText = byId('match-error-text');
-  let socket, own = 0, connected = false, full = false, lastSent = 0, lastX = 0, lastZ = 0;
+  let socket, own = 0, connected = false, full = false, lastSent = 0, lastX = 0, lastZ = 0, lastHeld = false;
   function failure(message) {
     connected = false; resetInput(); view.reset(0); board.waiting();
     text(byId('match-notice'), '连接已断开');
@@ -81,7 +83,7 @@ export function makeOnlineSession({ scene, actor, createActor, resident, hud, ro
     const previous = socket;
     socket = null;
     previous?.close();
-    full = false; own = 0; connected = false; lastSent = 0; lastX = lastZ = 0;
+    full = false; own = 0; connected = false; lastSent = 0; lastX = lastZ = 0; lastHeld = false;
     errorBox.hidden = true;
     board.waiting(); view.reset(0);
     let ws;
@@ -100,15 +102,15 @@ export function makeOnlineSession({ scene, actor, createActor, resident, hud, ro
       if (socket === ws && !full) failure('与房间的连接已断开，服务器可用后可以重试。');
     });
   }
-  function send(x, z, commands, force = false) {
+  function send(x, z, commands, attackHeld, force = false) {
     if (!connected || socket?.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
     const changed = Math.abs(x - lastX) > 0.015 || Math.abs(z - lastZ) > 0.015;
-    if (!force && !commands.length && !(changed && now - lastSent >= 15) && now - lastSent < 100) return;
-    socket.send(JSON.stringify({ type: 'input', x, z, commands }));
-    lastSent = now; lastX = x; lastZ = z;
+    if (!force && attackHeld === lastHeld && !commands.length && !(changed && now - lastSent >= 15) && now - lastSent < 100) return;
+    socket.send(JSON.stringify({ type: 'input', x, z, commands, attackHeld }));
+    lastSent = now; lastX = x; lastZ = z; lastHeld = attackHeld;
   }
-  const stopMoving = () => send(0, 0, [], true);
+  const stopMoving = () => send(0, 0, ['cancelHold'], false, true);
   window.addEventListener('blur', stopMoving);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopMoving(); });
   window.addEventListener('pagehide', () => { const ws = socket; socket = null; connected = false; ws?.close(); });
@@ -121,7 +123,7 @@ export function makeOnlineSession({ scene, actor, createActor, resident, hud, ro
   return {
     player: view.local, items: view.groundItems, peers: view.peers,
     get blocked() { return !connected; },
-    step(intent, dt) { send(intent.x, intent.z, intent.commands); view.animate(dt); },
+    step(intent, dt) { send(intent.x, intent.z, intent.commands, !!intent.attackHeld); view.animate(dt); },
     update(dt, camera, w, h) { view.labels(camera, w, h); },
   };
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { ATTACKS } from './match-rules.mjs';
+import { ATTACKS, chantProgress } from './match-rules.mjs';
+import { makeChantView } from './fireball-view.mjs';
 import { makeWearer } from './accessories.mjs';
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -27,6 +28,8 @@ export function prepareGait(mesh) {
     const lift = H * 0.074 * (1 - smooth(y, 0.025, 0.3));
     liftLeft[n + 1] = lift * Math.max(0, -side);
     liftRight[n + 1] = lift * Math.max(0, side);
+    liftLeft[n + 2] = -0.54 * liftLeft[n + 1];
+    liftRight[n + 2] = -0.54 * liftRight[n + 1];
     const sleeve = smooth(y, 0.34, 0.40) * (1 - smooth(y, 0.455, 0.635));
     const rightArm = H * sleeve * smooth(-x, 0.092, 0.165);
     reachX[n] = reachY[n + 1] = reachZ[n + 2] = rightArm;
@@ -67,6 +70,7 @@ function poseActor(model, name, bounds, height, scale) {
   leftPalm.name = 'Left palm';
   root.add(body);
   body.add(model, grip, leftPalm);
+  const chargeBook = makeChantView(grip);
   model.scale.setScalar(scale);
   model.position.set(
     -(bounds.min.x + bounds.max.x) * 0.5 * scale,
@@ -79,22 +83,28 @@ function poseActor(model, name, bounds, height, scale) {
     root, body, grip, leftPalm, height, outfit: makeWearer(body),
     tick(player, floor, heading, travel, dt, equipped, attack) {
       root.position.set(player.x, floor, player.z);
+      const t = attack?.progress ?? 0, kind = attack?.kind ?? equipped;
+      const ranged = kind === 'crossbow' || kind === 'spellbook';
       const delta = Math.atan2(Math.sin(heading - root.rotation.y), Math.cos(heading - root.rotation.y));
-      root.rotation.y += delta * (attack || player.dash > 0 ? 1 : 1 - Math.exp(-29 * dt));
+      root.rotation.y += delta * ((attack && !ranged) || player.dash > 0 ? 1 : 1 - Math.exp(-(ranged ? 34 : 24) * dt));
       const speed = dt > 0 ? Math.min(1.25, travel / dt / 5.05) : blend;
       const grounded = player.grounded !== false, landing = player.landing ?? 0;
       const dash = Math.min(1, (player.dash ?? 0) / 0.10);
+      const acceleration = THREE.MathUtils.clamp(speed - blend, -0.5, 0.5);
       blend = THREE.MathUtils.lerp(blend, speed, 1 - Math.exp(-19 * dt));
       air = THREE.MathUtils.lerp(air, grounded ? 0 : 1, 1 - Math.exp(-18 * dt));
       const turn = THREE.MathUtils.clamp(delta, -0.85, 0.85) * Math.min(1, blend);
       bank = THREE.MathUtils.lerp(bank, turn, 1 - Math.exp(-18 * dt));
       phase = (phase + travel * Math.PI * 2 / 1.99) % (Math.PI * 2);
       clock = (clock + dt) % 1000;
-      const t = attack?.progress ?? 0, kind = attack?.kind ?? equipped;
+      const charge = attack?.released ? null : chantProgress(attack?.kind, t), release = ATTACKS.spellbook.release;
+      chargeBook(charge);
+      const gather = attack?.kind === 'spellbook' ? Math.min(t / release, 1) * (1 - smooth(t, release, 1)) : 0;
+      const cast = kind === 'spellbook' ? smooth(t, release - 0.012, release + 0.032) * (1 - smooth(t, release + 0.052, 1)) : 0;
       const windEnd = kind === 'fist' ? 0.21 : 0.30;
       const extension = smooth(t, windEnd, kind === 'branch' ? 0.66 : 0.52);
-      const wind = smooth(t, 0, windEnd) * (1 - extension);
-      const strike = extension * (1 - smooth(t, 0.66, 1));
+      const wind = ranged ? 0 : smooth(t, 0, windEnd) * (1 - extension);
+      const strike = ranged ? 0 : extension * (1 - smooth(t, 0.66, 1));
       let handX = 0, handY = 0, handZ = 0, twist = 0, pitch = 0, yaw = 0, guard = 0;
       if (kind === 'branch') {
         // Draw the fork outside the shoulder, then sweep it across the body.
@@ -112,12 +122,19 @@ function poseActor(model, name, bounds, height, scale) {
         pitch = -0.24 + 0.78 * wind - 0.91 * strike;
         twist = -0.31 * wind + 0.38 * strike; guard = 0.72;
       } else if (kind === 'crossbow') {
+        const shot = ATTACKS.crossbow.release;
+        const aim = smooth(t, 0, shot) * (1 - smooth(t, shot + 0.08, 0.60));
+        const recoil = smooth(t, shot - 0.008, shot + 0.045) * (1 - smooth(t, shot + 0.05, 0.51));
+        const reload = smooth(t, 0.47, 0.64) * (1 - smooth(t, 0.73, 0.94));
         const loaded = grip.getObjectByName('Loaded bolt');
-        if (loaded) loaded.visible = t < ATTACKS.crossbow.release || t > 0.9;
-        handX = 0.08; handY = 0.14 + 0.055 * wind;
-        handZ = 0.16 + 0.055 * wind - 0.09 * strike;
-        pitch = -0.05 - 0.18 * strike; twist = -0.09;
+        if (loaded) loaded.visible = t < shot || t > 0.9;
+        handX = 0.08; handY = 0.15 + 0.041 * aim - 0.052 * reload;
+        handZ = 0.16 + 0.035 * aim - 0.09 * recoil;
+        pitch = -0.035 - 0.18 * recoil + 0.20 * reload; twist = -0.09 - 0.06 * recoil;
         guard = 0.9;
+      } else if (kind === 'spellbook') {
+        handX = 0.10 + 0.035 * gather; handY = 0.14 + 0.12 * gather; handZ = 0.12 + 0.075 * cast;
+        pitch = 0.28 + 0.16 * gather - 0.22 * cast; yaw = -0.15; twist = -0.19 * gather + 0.32 * cast;
       } else if (kind === 'stone') {
         // Bring the stone up by the ear, then lead with the throwing shoulder.
         handX = -0.015 - 0.02 * wind + 0.12 * strike;
@@ -132,7 +149,7 @@ function poseActor(model, name, bounds, height, scale) {
         twist = -0.19 * wind + 0.32 * strike;
         guard = 0.8 * wind + strike;
       }
-      if (attack?.airborne && kind !== 'stone' && kind !== 'crossbow') {
+      if (attack?.airborne && ATTACKS[kind]?.release === undefined) {
         // Reach down over the leading knee; the shaft follows the wrist through the cut.
         handY += 0.105 * wind - 0.140 * strike;
         handZ += 0.065 * strike;
@@ -146,7 +163,14 @@ function poseActor(model, name, bounds, height, scale) {
       let lx = 0, ly = readyY + 0.085 * guard, lz = 0.023 + 0.105 * guard;
       if (kind === 'crossbow' || kind === 'shovel') {
         lx = -0.20; ly = ry + 0.02; lz = rz + 0.13;
+      } else if (kind === 'spellbook') {
+        const circle = gather * Math.PI * 3;
+        lx = -0.18 * gather + 0.040 * gather * Math.cos(circle) + 0.06 * cast;
+        ly = readyY + 0.09 + 0.22 * gather + 0.035 * gather * Math.sin(circle);
+        lz = 0.10 + 0.045 * gather + 0.27 * cast;
       }
+      // Keep the two-handed grip steady while the leg morph completes its full stride.
+      if (ranged) { rz -= 0.136 * step; lz += 0.136 * step; }
       if (attack?.left) {
         lx = -rx; ly = ry; lz = rz;
         rx = 0; ry = readyY + 0.085 * guard; rz = 0.023 + 0.105 * guard;
@@ -155,8 +179,8 @@ function poseActor(model, name, bounds, height, scale) {
       for (const mesh of meshes) {
         const weights = mesh.morphTargetInfluences;
         weights[0] = step;
-        weights[1] = Math.max(0, -transfer) * gait;
-        weights[2] = Math.max(0, transfer) * gait;
+        weights[1] = Math.max(0, -transfer) ** 1.35 * gait;
+        weights[2] = Math.max(0, transfer) ** 1.35 * gait;
         weights[3] = rx; weights[4] = ry; weights[5] = rz;
         weights[6] = lx; weights[7] = ly; weights[8] = lz;
         weights[9] = air;
@@ -164,10 +188,10 @@ function poseActor(model, name, bounds, height, scale) {
       const push = Math.max(0, player.vy ?? 0) / 8.05 * air;
       const squash = (1 - 0.105 * landing - 0.065 * dash + 0.042 * push);
       body.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
-      body.position.set(0.023 * step, 0.060 * Math.sin(phase) ** 2 * gait - 0.034 * wind
-        + (0.007 + 0.006 * breathing) * (1 - Math.min(1, blend)), 0.12 * strike);
-      body.rotation.set(0.080 * gait + 0.19 * dash + 0.085 * strike + 0.085 * landing - 0.055 * push,
-        twist + 0.072 * step, 0.055 * step - 0.22 * bank + 0.040 * wind, 'YXZ');
+      body.position.set(0.034 * step, (ranged ? 0.036 : 0.061) * Math.sin(phase) ** 2 * gait - 0.034 * wind
+        + (0.007 + 0.006 * breathing) * (1 - Math.min(1, blend)), 0.12 * strike + 0.08 * cast);
+      body.rotation.set(0.080 * gait + 0.15 * acceleration + 0.19 * dash + 0.085 * strike + 0.10 * landing - 0.055 * push,
+        twist + (ranged ? 0.026 : 0.078) * step, (ranged ? 0.028 : 0.055) * step - 0.22 * bank + 0.040 * wind, 'YXZ');
       grip.position.set((PALM.x + rx) * height, (PALM.y + ry) * height, (PALM.z + rz + 0.145 * step) * height);
       leftPalm.position.set((-PALM.x + lx) * height, (PALM.y + ly) * height, (PALM.z + lz - 0.145 * step) * height);
       grip.rotation.set(pitch, yaw, 0, 'YXZ');

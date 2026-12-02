@@ -103,7 +103,30 @@ function crossbowModel() {
   return group;
 }
 
-const factories = { branch: branchModel, stone: stoneModel, shovel: shovelModel, crossbow: crossbowModel };
+function spellbookModel() {
+  const book = new THREE.Group(), leather = material(0x62406d), gold = material(0xeab555);
+  const parchment = material(0xffe6b1), ink = material(0x9d7052), ribbon = material(0xb3443d);
+  const rune = new THREE.MeshBasicMaterial({ color: 0xff7a36 });
+  piece(book, new THREE.BoxGeometry(0.075, 0.12, 0.46), gold, 0, -0.015, 0.12);
+  for (const side of [-1, 1]) {
+    const leaf = new THREE.Group();
+    leaf.rotation.z = side * 0.17; leaf.position.z = 0.12; book.add(leaf);
+    piece(leaf, new THREE.BoxGeometry(0.32, 0.043, 0.46), leather, side * 0.16, -0.038, 0);
+    piece(leaf, new THREE.BoxGeometry(0.288, 0.066, 0.415), parchment, side * 0.152, 0.012, 0);
+    for (const z of [-0.20, 0.20]) piece(leaf, new THREE.BoxGeometry(0.068, 0.05, 0.06), gold, side * 0.285, -0.034, z);
+    for (const z of [-0.12, 0.12]) piece(leaf, new THREE.BoxGeometry(0.18, 0.005, 0.013), ink, side * 0.15, 0.047, z);
+    if (side < 0) {
+      for (const z of [-0.055, 0.007, 0.063]) piece(leaf, new THREE.BoxGeometry(0.14, 0.005, 0.012), ink, -0.14, 0.047, z);
+    } else {
+      const seal = piece(leaf, new THREE.OctahedronGeometry(1, 0), rune, 0.15, 0.054, 0);
+      seal.scale.set(0.068, 0.021, 0.089);
+    }
+  }
+  piece(book, new THREE.BoxGeometry(0.045, 0.012, 0.16), ribbon, -0.043, 0.018, -0.123);
+  return book;
+}
+
+const factories = { branch: branchModel, stone: stoneModel, shovel: shovelModel, crossbow: crossbowModel, spellbook: spellbookModel };
 const prototypes = new Map();
 export function weaponModel(kind) {
   if (!prototypes.has(kind)) prototypes.set(kind, factories[kind]());

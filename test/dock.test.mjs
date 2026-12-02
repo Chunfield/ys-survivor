@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { makeMover } from '../src/motion.mjs';
 import { makeCombat } from '../src/combat.mjs';
 import { makePracticePartners } from '../src/practice.mjs';
-import { START, GROUND, RESIDENT, PRACTICE_SURFACES, floorAt } from '../src/world.mjs';
+import { START, GROUND, RESIDENT, PRACTICE_SURFACES, BOUT_SURFACES, JUMP_ISLAND, dropAtFeet, floorAt, surfaceAt } from '../src/world.mjs';
 
 test('the cargo ramp and bridge are walkable, the open channel requires a jump', () => {
   const east = { x: 1, z: 0 }, north = { x: 0, z: -1 };
@@ -29,6 +29,19 @@ test('the cargo ramp and bridge are walkable, the open channel requires a jump',
 });
 
 const still = { x: 0, z: 0, commands: [] };
+
+test('foot drops stay on the current platform at a ledge and sit flush with ramps', () => {
+  const edge = { x: JUMP_ISLAND.x1 - 0.02, z: (JUMP_ISLAND.z0 + JUMP_ISLAND.z1) / 2 };
+  const onIsland = dropAtFeet(edge, 0, BOUT_SURFACES);
+  assert.equal(surfaceAt(onIsland.x, onIsland.z, BOUT_SURFACES), JUMP_ISLAND);
+  assert.ok(onIsland.x < edge.x && Math.abs(onIsland.x - edge.x) < 0.5);
+  const ramp = PRACTICE_SURFACES.find(s => s.kind === 'ramp');
+  const middle = { x: (ramp.x0 + ramp.x1) / 2, z: (ramp.z0 + ramp.z1) / 2 };
+  const onRamp = dropAtFeet(middle, Math.PI / 2, PRACTICE_SURFACES);
+  assert.equal(surfaceAt(onRamp.x, onRamp.z, PRACTICE_SURFACES), ramp);
+  assert.equal(onRamp.y, floorAt(onRamp.x, onRamp.z, PRACTICE_SURFACES));
+  assert.notEqual(onRamp.y, floorAt(middle.x, middle.z, PRACTICE_SURFACES));
+});
 
 test('free practice keeps the dummy, lets YS collect ground weapons and removes the supply NPC and its collider', () => {
   const scene = new THREE.Scene(), actor = { root: new THREE.Group(), grip: new THREE.Group(), leftPalm: new THREE.Group(), tick() {} };
@@ -77,7 +90,8 @@ test('the built page includes the weapon belt and live practice setting', async 
   const emptySlots = [...belt.matchAll(/<button[^>]+class="slot empty"[^>]+data-command="(\w+)"[^>]*>([\s\S]*?)<\/button>/g)];
   assert.deepEqual(emptySlots.map(([, kind]) => kind), ['slot1', 'slot2', 'slot3']);
   assert.deepEqual(emptySlots.map(([button]) => button.split('>')[0].includes(' hidden')), [false, true, true]);
-  assert.match(html, /data-command="discard" aria-keyshortcuts="L"/);
+  assert.match(html, /data-command="pickup" aria-keyshortcuts="E"/);
+  assert.match(html, /长按 E 0\.4 秒将手中物品放在脚边/);
   assert.match(html, /\.slot\.empty\s*>\s*\*\s*\{\s*display:\s*none/);
   for (const [, , content] of emptySlots) {
     assert.equal(content.replace(/<span\b[^>]*>[^<]*<\/span>/g, '').trim(), '', 'no visible text outside the hidden slot contents');
@@ -89,7 +103,7 @@ test('the built page includes the weapon belt and live practice setting', async 
   assert.doesNotMatch(html, /id="(?:bag-opener|bag-panel|resident-dialog|claim-stone)"/);
 });
 
-test('practice throws either weapon, keeps reserve slots and lets the same item be picked up after a disarm', () => {
+test('voluntary drops sit separately at the feet while forced disarms still launch the held weapon', () => {
   const scene = new THREE.Scene(), root = new THREE.Group(), grip = new THREE.Group(), leftPalm = new THREE.Group();
   scene.add(root); root.add(grip, leftPalm);
   grip.position.y = 1;
@@ -105,12 +119,13 @@ test('practice throws either weapon, keeps reserve slots and lets the same item 
   take(branch); take(stone);
   combat.act('slot1', still);
   combat.act('discard', { x: 1, z: 0 });
-  assert.ok(branch.state === 'air' && branch.velocity.x > 6);
+  assert.equal(branch.state, 'ground'); assert.equal(branch.velocity.length(), 0);
+  assert.ok(Math.hypot(branch.marker.position.x - combat.player.x, branch.marker.position.z - combat.player.z) < 0.5);
   assert.deepEqual(weapons.inventory.slots, [null, 'stone']);
   combat.act('slot2', still);
   combat.act('discard', { x: -1, z: 0 });
-  assert.ok(stone.state === 'air' && stone.velocity.x < -6);
-  for (let i = 0; i < 140; i++) combat.step(still, 1 / 60);
+  assert.equal(stone.velocity.length(), 0);
+  assert.ok(stone.marker.position.distanceTo(branch.marker.position) >= 0.36);
   assert.ok(branch.state === 'ground' && stone.state === 'ground');
   take(stone); take(branch);
   combat.shove(0, 1, 6);

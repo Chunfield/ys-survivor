@@ -196,6 +196,11 @@
   border-color: #a9dacd;
   background: linear-gradient(90deg, #54867a var(--charge, 0%), #304d4d var(--charge, 0%));
 }
+#attack.chanting {
+  border-color: #ffbf67;
+  background: linear-gradient(90deg, #a24424 var(--chant), #4b302c var(--chant));
+  color: #fff4d8;
+}
 #attack,
 #dash-action {
   touch-action: none;

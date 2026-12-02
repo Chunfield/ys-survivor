@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import { weaponModels } from './weapon-models.mjs';
 import { makeBoltFlight, makeBoltPins } from './bolt-view.mjs';
-import { SLOT_COLORS, WEAPONS, WEAPON_KINDS, MAX_HP } from './match-rules.mjs';
+import { makeFireballView } from './fireball-view.mjs';
+import { ATTACKS, SLOT_COLORS, WEAPONS, WEAPON_KINDS, MAX_HP } from './match-rules.mjs';
 import { START, GROUND, RESIDENT, floorAt, surfaceAt } from './world.mjs';
 import { makePracticeTarget } from './scenery.mjs';
 
 export function makeMatchView(scene, actor, createActor, resident, hud) {
   const avatars = new Map(), items = new Map();
   const local = { x: START.x, y: GROUND, z: START.z, hp: MAX_HP };
-  const prototypes = weaponModels(), flights = makeBoltFlight(scene);
-  let flying = [], flightTime = 0;
+  const prototypes = weaponModels(), flights = makeBoltFlight(scene), drawFireballs = makeFireballView(scene);
+  let flying = [], fireballs = [], flightTime = 0;
   const circle = new THREE.RingGeometry(0.37, 0.412, 32);
   const ringColors = SLOT_COLORS.map(color => new THREE.MeshBasicMaterial({ color, depthWrite: false }));
   const screen = new THREE.Vector3(), normal = new THREE.Vector3(), zAxis = new THREE.Vector3(0, 0, 1);
@@ -47,6 +48,7 @@ export function makeMatchView(scene, actor, createActor, resident, hud) {
     for (const v of avatars.values()) remove(v);
     for (const v of items.values()) v.mesh.removeFromParent();
     flying = []; flights(flying);
+    fireballs = []; drawFireballs(fireballs);
     avatars.clear(); items.clear(); peers.length = groundItems.length = 0;
     actor.root.visible = false;
     own = slot;
@@ -54,6 +56,7 @@ export function makeMatchView(scene, actor, createActor, resident, hud) {
   function apply(state) {
     const joined = new Set();
     flying = state.bolts ?? []; flightTime = 0; flights(flying);
+    fireballs = state.fireballs ?? []; drawFireballs(fireballs);
     peers.length = 0;
     for (const p of state.players) {
       joined.add(p.slot);
@@ -97,12 +100,14 @@ export function makeMatchView(scene, actor, createActor, resident, hud) {
     const blend = 1 - Math.exp(-27 * dt);
     flightTime = Math.min(0.055, flightTime + dt);
     if (flying.length) flights(flying, flightTime);
+    if (fireballs.length) drawFireballs(fireballs, flightTime);
     for (const [id, v] of avatars) {
       const p = v.latest, pos = v.pos;
       const x = pos.x, z = pos.z;
       pos.x += (p.x - x) * blend; pos.y += (p.y - pos.y) * blend; pos.z += (p.z - z) * blend;
       const body = { ...p, x: pos.x, y: pos.y, z: pos.z };
-      v.doll.tick(body, pos.y, p.heading, Math.hypot(pos.x - x, pos.z - z), dt, p.weapon, p.attack);
+      const pose = p.attack && { ...p.attack, progress: Math.min(1, p.attack.progress + flightTime / ATTACKS[p.attack.kind].duration) };
+      v.doll.tick(body, pos.y, p.heading, Math.hypot(pos.x - x, pos.z - z), dt, p.weapon, pose);
       if (id === own) Object.assign(local, body);
       const surface = surfaceAt(pos.x, pos.z);
       v.ring.visible = !!p.hp && !!surface;

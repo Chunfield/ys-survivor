@@ -55,9 +55,21 @@
     .icon-crossbow{background:linear-gradient(120deg,transparent 47%,#b38a57 48%,#edc07c 53%,transparent 54%);clip-path:polygon(1% 3%,99% 3%,99% 92%,52% 100%,35% 91%,25% 70%,1% 82%)}
     .icon-crossbow::before{inset:0;background:linear-gradient(120deg,#a9c2ba,#48787c 60%,#e1b372 63%,#69878b 70%);clip-path:polygon(2% 29%,13% 21%,45% 22%,59% 26%,73% 18%,77% 24%,70% 34%,86% 48%,98% 72%,96% 84%,85% 66%,73% 49%,58% 37%,39% 32%,14% 29%)}
     .icon-crossbow::after{inset:0;background:#e6c58a;clip-path:polygon(4% 28%,34% 75%,94% 80%,94% 83%,31% 78%,2% 29%)}
+    .icon-spellbook{background:#6f496b;clip-path:polygon(1% 13%,25% 7%,49% 18%,75% 6%,99% 11%,98% 88%,74% 84%,49% 98%,24% 86%,1% 90%)}
+    .icon-spellbook::before{inset:9% 6% 15%;background:linear-gradient(90deg,#e0bf8b 0%,#ffeece 43%,#97664d 48%,#f4d5a0 55%,#ffe9c1 95%);clip-path:polygon(0 7%,23% 0,49% 17%,76% 0,100% 4%,100% 92%,76% 88%,49% 100%,24% 89%,0 94%)}
+    .icon-spellbook::after{inset:25% 15% 31% 58%;background:#cf663b;clip-path:polygon(50% 0,89% 50%,50% 100%,11% 50%)}
     .controls{position:absolute;right:var(--right);bottom:var(--bottom);display:grid;justify-items:end;gap:7px}
     .action{pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;min-width:90px;padding:6px 13px;border-radius:5px;font-size:14px;font-weight:650}
-    #pickup{background:#f6e5bff5;color:#3d493b;border-color:#b69765}
+    #pickup{background:#f6e5bff5;color:#3d493b;border-color:#b69765;touch-action:none;-webkit-touch-callout:none}
+    #pickup .interact-copy{display:grid;gap:2px;text-align:left;line-height:1.2}
+    #pickup .hold-hint{color:#55604d;font-size:11px;font-weight:600}
+    #pickup .interact-key{position:relative;display:grid;place-items:center;flex:none}
+    #pickup.can-drop .interact-key{width:26px;height:26px}
+    #pickup.can-drop kbd{border:0;padding:0;min-width:0}
+    #pickup.can-drop .interact-key::after{content:"";position:absolute;inset:0;border-radius:50%;
+      background:conic-gradient(#365d4b var(--hold-fill,0%),#b8a77e 0);
+      -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px));
+      mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 2px))}
     #attack.striking{background:#365046;color:#d3d8c6}
     kbd{display:grid;place-items:center;min-width:20px;height:21px;padding:0 3px;border:1px solid currentColor;border-bottom-width:2px;border-radius:3px;font:650 12px/1 "Barlow",sans-serif}
     .movement{padding:4px 7px;border-radius:3px;background:#2f473bd9;color:#f2e9d0;font-size:11px;letter-spacing:.03em}
@@ -73,6 +85,7 @@
 
     #status{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:85vw;margin:0;padding:14px 20px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:6px}
     @media(any-pointer:coarse){#stick{display:block}.movement,.action kbd,.hotkey{display:none}.action{min-height:46px}.controls{gap:8px}.maneuvers .action{min-width:48px;min-height:44px}}
+    @media(any-pointer:coarse){#pickup:not(.can-drop) .interact-key{display:none}#pickup.can-drop .interact-key{width:20px;height:20px}}
     @media(max-width:540px),(max-height:470px){
       .place{padding:8px 11px 8px 8px;gap:8px}.emblem{width:30px;height:34px}.place p{font-size:12px;margin-top:3px}
       .map-wrap{width:88px}.belt{gap:3px;padding:3px}.slot{height:56px;width:48px;font-size:11px}.icon{width:29px;height:25px}
@@ -118,7 +131,7 @@
             <div class="guide-entry" aria-live="polite">
               <div class="guide-nameplate"><h3 id="guide-name"></h3><span id="guide-type"></span></div>
               <p id="guide-description"></p><p id="guide-effect" hidden></p>
-              <div class="guide-actions"><kbd>J</kbd><span id="guide-action"></span><kbd>L</kbd><span>抛出</span></div>
+              <div class="guide-actions"><kbd>J</kbd><span id="guide-action"></span></div>
               <small id="guide-location"></small>
             </div>
           </div>
@@ -126,7 +139,7 @@
       </dialog>
       <dialog id="solo-menu" aria-labelledby="solo-title">
         <div class="lobby-heading"><h2 id="solo-title">单人模式</h2><button type="button" id="solo-back" aria-label="返回主菜单">×</button></div>
-        <a class="solo-option" id="choose-practice" href="?mode=solo&amp;area=dock"><strong>练习模式</strong><small>自由练招，靠近假人按 E 添加陪练</small></a>
+        <a class="solo-option" id="choose-practice" href="?mode=solo&amp;area=dock"><strong>练习模式</strong><small>自由练招，靠近假人点按 E 添加陪练</small></a>
         <a class="solo-option" id="choose-campaign" href="?mode=solo&amp;area=campaign&amp;level=1"><strong>战役模式</strong><small>从第一关开始，击落所有敌人</small></a>
       </dialog>
       <dialog id="wardrobe" aria-labelledby="wardrobe-title">
@@ -195,7 +208,7 @@
       </div>
     </dialog>
     <canvas id="game" tabindex="0" aria-label="游戏场地" aria-describedby="instructions" hidden></canvas>
-    <p id="instructions" class="sr-only">用 WASD、方向键或摇杆移动。空格跳跃，Shift 短冲，J 轻攻击，可在空中出招。E 拾取物品或与补给员交谈。数字键选择栏位，再按一次收起。L 抛出手中物品。</p>
+    <p id="instructions" class="sr-only">用 WASD、方向键或摇杆移动。空格跳跃，Shift 短冲，J 攻击，可在空中出招。点按 E 拾取地上武器，满栏时替换手持武器，也可与补给员交谈。长按 E 0.4 秒将手中物品放在脚边。数字键选择栏位，再按一次收起。</p>
     <div id="hud" hidden>
       <span id="ys-label" class="character-label" aria-hidden="true">YS</span>
       <span id="resident-label" class="character-label resident-label" aria-hidden="true">补给员</span>
@@ -223,9 +236,11 @@
       <div id="stick" aria-label="拖动摇杆移动"><span class="knob"></span></div>
       <div class="controls">
         <button type="button" class="action" id="chair-action" data-command="ride" aria-keyshortcuts="F" hidden><kbd aria-hidden="true">F</kbd><span class="label">坐上轮椅</span></button>
-        <button type="button" class="action" id="pickup" data-command="pickup" aria-keyshortcuts="E" hidden><kbd aria-hidden="true">E</kbd><span class="label">拾取</span></button>
+        <button type="button" class="action" id="pickup" data-command="pickup" aria-keyshortcuts="E" hidden>
+          <span class="interact-key" aria-hidden="true"><kbd>E</kbd></span>
+          <span class="interact-copy"><span class="label">拾取</span><small class="hold-hint" hidden></small></span>
+        </button>
         <div class="maneuvers">
-          <button type="button" class="action" id="discard-action" data-command="discard" aria-keyshortcuts="L" hidden><kbd aria-hidden="true">L</kbd>抛出</button>
           <button type="button" class="action" id="dash-action" data-command="dash" aria-keyshortcuts="Shift"><kbd aria-hidden="true">Shift</kbd><span class="label">短冲</span></button>
           <button type="button" class="action" id="jump-action" data-command="jump" aria-keyshortcuts="Space"><kbd aria-hidden="true">空格</kbd>跳跃</button>
         </div>

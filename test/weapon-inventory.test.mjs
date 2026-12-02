@@ -22,6 +22,25 @@ test('physical slots keep duplicate weapons separate, preserve holes and cannot 
   assert.deepEqual(new WeaponInventory().slots, [null]);
 });
 
+test('ground pickups fill empty slots first and exchange exactly the selected physical copy when full', () => {
+  const belt = new WeaponInventory(3);
+  assert.equal(belt.collectGround('stone'), null);
+  assert.equal(belt.collectGround('branch'), null);
+  assert.equal(belt.collectGround('stone'), null);
+  belt.select('slot1');
+  assert.equal(belt.collectGround('crossbow'), 'stone');
+  assert.equal(belt.selected, 0);
+  assert.deepEqual(belt.slots, ['crossbow', 'branch', 'stone']);
+  belt.select('slot1');
+  assert.equal(belt.collectGround('shovel'), undefined);
+  assert.deepEqual(belt.slots, ['crossbow', 'branch', 'stone']);
+  belt.select('slot2'); belt.release(); belt.select('slot1');
+  assert.equal(belt.collectGround('spellbook'), null);
+  assert.equal(belt.selected, 1);
+  assert.deepEqual(belt.slots, ['crossbow', 'spellbook', 'stone']);
+  assert.equal(belt.lastDisarm, null);
+});
+
 test('campaign unlocks survive new sessions, persist after earlier stages and fall back to session storage', t => {
   for (const name of ['localStorage', 'sessionStorage']) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name), data = new Map();

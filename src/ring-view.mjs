@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { BOUT_SURFACES, SPARRING_PADS, floorAt } from './world.mjs';
 import { BRANCH_TIP, weaponModels } from './weapon-models.mjs';
-import { WEAPONS, WEAPON_KINDS } from './match-rules.mjs';
+import { WEAPONS, WEAPON_KINDS, chantProgress } from './match-rules.mjs';
 import { makeBoltFlight, makeBoltPins } from './bolt-view.mjs';
+import { makeChantView, makeFireballView } from './fireball-view.mjs';
 import { LIMBS, STEP, STRIKES } from './ring-physics.mjs';
 import { canModel, makeEnergyAura, makeChairView } from './ring-props.mjs';
 import { makeWearer } from './accessories.mjs';
@@ -80,9 +81,9 @@ function doll(scene, pieces, clayColor, models, calm) {
     bone.position.fromArray(part.center).add(relative);
     root.add(bone);
     list.push(bone);
-    return { bone, leg: bones[part.id], relative };
+    return { bone, leg: bones[part.id], relative, side: part.side };
   });
-  const kneeBend = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 1.28);
+  const kneeBend = new THREE.Quaternion(), kneeAxis = new THREE.Vector3(1, 0, 0);
   root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(list);
   for (const piece of pieces) {
@@ -104,6 +105,7 @@ function doll(scene, pieces, clayColor, models, calm) {
   }
   const held = Object.fromEntries(WEAPON_KINDS.map(kind => [kind, models[kind].clone()]));
   const loaded = held.crossbow.getObjectByName('Loaded bolt');
+  const chargeBook = makeChantView(held.spellbook);
   const can = models.drink.clone(), pins = makeBoltPins(part => bones[part]);
   root.add(...Object.values(held), can);
   const aura = makeEnergyAura(root, calm);
@@ -132,10 +134,21 @@ function doll(scene, pieces, clayColor, models, calm) {
         bone.position.copy(b.previousPosition).lerp(b.position, blend);
         bone.quaternion.copy(b.previousQuaternion).slerp(targetQuaternion.copy(b.quaternion), blend);
       }
-      for (const { bone, leg, relative } of shins) {
+      const pace = Math.min(1, Math.hypot(fighter.core.velocity.x, fighter.core.velocity.z) / 4.65);
+      if (fighter.grounded && !fighter.seated && !fighter.locked && !fighter.drinking) {
+        const stride = Math.sin(fighter.phase) * pace, velocity = fighter.core.velocity;
+        const lateral = (velocity.x * Math.cos(fighter.heading) - velocity.z * Math.sin(fighter.heading)) / 4.65;
+        bones.trunk.rotateY(0.047 * stride);
+        bones.trunk.rotateZ(0.028 * stride - 0.065 * clamp(lateral, -1, 1));
+        bones.head.rotateY(-0.025 * stride);
+      }
+      for (const { bone, leg, relative, side } of shins) {
         bone.position.copy(relative).applyQuaternion(leg.quaternion).add(leg.position);
         bone.quaternion.copy(leg.quaternion);
-        if (fighter.seated) bone.quaternion.multiply(kneeBend);
+        const lift = Math.max(0, side * Math.cos(fighter.phase));
+        const bend = fighter.seated ? 1.28 : fighter.grounded ? 0.52 * lift * pace
+          : 0.18 + lift * 0.42;
+        bone.quaternion.multiply(kneeBend.setFromAxisAngle(kneeAxis, bend));
       }
       const p = fighter.core.position;
       const floor = floorAt(p.x, p.z, BOUT_SURFACES);
@@ -153,7 +166,13 @@ function doll(scene, pieces, clayColor, models, calm) {
       }
       held.branch.quaternion.setFromUnitVectors(shaftAxis, fighter.shaft);
       held.shovel.quaternion.setFromUnitVectors(forward, fighter.shaft);
-      held.crossbow.rotation.set(0, fighter.heading, 0);
+      const shot = fighter.attack?.kind === 'crossbow' ? fighter.attack.age / STRIKES.crossbow.time : 0;
+      const trigger = STRIKES.crossbow.from;
+      const recoil = smooth(shot, trigger, trigger + 0.045) * (1 - smooth(shot, trigger + 0.045, 0.52));
+      held.crossbow.rotation.set(-0.16 * recoil, fighter.heading, 0, 'YXZ');
+      const charge = fighter.chanting ? chantProgress('spellbook', fighter.attack.age / STRIKES.spellbook.time) : null;
+      held.spellbook.rotation.set(0.28 + 0.16 * (charge ?? 0), fighter.heading, 0, 'YXZ');
+      chargeBook(charge);
       loaded.visible = fighter.attack?.kind !== 'crossbow' || !fighter.attack.released ||
         fighter.attack.age > 0.9 * STRIKES.crossbow.time;
       pins(fighter.bolts);
@@ -248,7 +267,7 @@ export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) 
     side: THREE.DoubleSide,
   });
   const sparks = makeSparks(scene, calm), thrown = new Map(), ground = new Map();
-  const flights = makeBoltFlight(scene);
+  const flights = makeBoltFlight(scene), drawFireballs = makeFireballView(scene);
   const weaponHalo = new THREE.MeshBasicMaterial({ color: 0xffce86, depthWrite: false, side: THREE.DoubleSide });
   let lastWeapons, lastCount;
   function syncWeapons(items) {
@@ -290,6 +309,7 @@ export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) 
       if (chairView && bout.chair) chairView.update(bout.chair, blend);
       syncWeapons(bout.groundWeapons);
       flights(bout.bolts);
+      drawFireballs(bout.fireballs);
       for (const [can, model] of cans)
         if (!bout.drinks.cans.includes(can)) {
           model.removeFromParent();

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WeaponInventory } from './inventory.mjs';
-import { GROUND, WATER, TARGET, DOCK_SURFACES, blockedAt, floorAt, surfaceAt, topAt, safeDrop, touchesTarget } from './world.mjs';
+import { GROUND, WATER, TARGET, DOCK_SURFACES, blockedAt, dropAtFeet, floorAt, surfaceAt, topAt, safeDrop, touchesTarget } from './world.mjs';
 import { WEAPONS } from './match-rules.mjs';
 import { weaponModel } from './weapon-models.mjs';
 export { WEAPONS } from './match-rules.mjs';
@@ -36,6 +36,7 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
   for (const [id, kind, x, z, yaw] of [
     ['branch-1', 'branch', -1.12, 1.54, 1.02], ['stone-1', 'stone', 1.53, 1.30, 0.32],
     ['shovel-1', 'shovel', -2.05, -0.40, -0.56], ['crossbow-1', 'crossbow', 2.70, 0.20, 0.84],
+    ['spellbook-1', 'spellbook', 0.10, 3.15, -0.25],
     ['stone-2', 'stone', 7.0, -0.62, 1.72], ['stone-3', 'stone', -5.0, -2.70, -0.8],
   ]) {
     const radius = kind === 'stone' ? 0.35 : 0.74;
@@ -76,7 +77,16 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
     return result;
   }
   function collect(item) {
-    if (!item || !inventory.take(item.kind)) return false;
+    if (!item) return false;
+    const previous = inventory.collectGround(item.kind);
+    if (previous === undefined) return false;
+    if (previous) {
+      const old = inHand;
+      inHand = null;
+      old.slot = -1;
+      old.velocity.set(0, 0, 0);
+      land(old, item.marker.position.x, item.marker.position.z);
+    }
     item.slot = inventory.selected;
     item.state = 'held';
     item.marker.visible = false;
@@ -85,6 +95,16 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
     return true;
   }
   function pickUp(player) { return collect(nearest(player)); }
+  function putDown(player, heading) {
+    if (!inHand) return;
+    const ground = items.filter(item => item.state === 'ground').map(item => item.marker.position);
+    const item = inHand, spot = dropAtFeet(player, heading, surfaces, ground);
+    inventory.release();
+    inHand = null;
+    item.slot = -1; item.yaw = heading;
+    item.velocity.set(0, 0, 0);
+    land(item, spot.x, spot.z);
+  }
   function launchHeld(heading, speed, lift, damaging) {
     if (!inHand) return false;
     const item = inHand;
@@ -132,7 +152,7 @@ export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES, capacity = 1)
     }
   }
   return {
-    inventory, items, select, nearest, pickUp, launchHeld, throwStone, showEquipped, advanceThrows,
+    inventory, items, select, nearest, pickUp, putDown, launchHeld, throwStone, showEquipped, advanceThrows,
     get equipped() { return inventory.weapon; },
     highlight(closest) {
       for (const item of items) item.marker.material = item === closest ? nearRing : normalRing;

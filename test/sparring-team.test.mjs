@@ -167,7 +167,11 @@ function hudFixture(t) {
     classes = new Map();
     attributes = new Map();
     classList = { toggle: (name, value) => this.classes.set(name, value) };
-    querySelector() { return this.label ??= new Control(); }
+    parts = new Map();
+    querySelector(selector) {
+      if (!this.parts.has(selector)) this.parts.set(selector, new Control());
+      return this.parts.get(selector);
+    }
     querySelectorAll() { return []; }
     setAttribute(name, value) { this.attributes.set(name, value); }
     removeAttribute() {}
@@ -226,11 +230,28 @@ test('E at the practice dummy opens a paused, repeatable roster editor and other
   assert.equal(session.paused, false);
   Object.assign(session.player, { x: -1.1, y: GROUND, z: TARGET.z + 0.8 });
   session.step({ ...idle, z: 1 }, 0); draw();
-  assert.equal(pickup.querySelector('.label').textContent, '武器栏已满');
-  interact(); assert.equal(session.blocked, false);
-  session.step({ ...idle, x: 1, z: -1 }, 0); draw();
-  assert.equal(pickup.querySelector('.label').textContent, '添加陪练');
+  assert.equal(pickup.querySelector('.label').textContent, '点按换成铲子');
+  assert.equal(pickup.querySelector('.hold-hint').textContent, '长按放下树枝');
   assert.equal(pickup.disabled, false);
+  const shovel = session.items.find(item => item.kind === 'shovel');
+  const spot = shovel.marker.position.clone();
+  interact(); assert.equal(session.blocked, false);
+  assert.equal(shovel.state, 'held');
+  const exchanged = session.items.find(item => item.kind === 'branch');
+  assert.ok(exchanged.marker.visible && exchanged.mesh.parent === scene);
+  assert.ok(exchanged.marker.position.distanceTo(spot) < 1e-6);
+  session.step({ ...idle, x: 1, z: -1 }, 0); draw();
+  assert.equal(pickup.querySelector('.label').textContent, '点按添加陪练');
+  assert.equal(pickup.querySelector('.hold-hint').textContent, '长按放下铲子');
+  assert.equal(pickup.disabled, false);
+  session.step({ ...idle, commands: ['discard'] }, 0); draw();
+  assert.equal(session.paused, false);
+  assert.equal(shovel.state, 'ground');
+  assert.equal(pickup.querySelector('.label').textContent, '添加陪练');
+  assert.ok(pickup.querySelector('.hold-hint').hidden);
+  session.step({ ...idle, z: 1 }, 0); interact();
+  assert.equal(shovel.state, 'held');
+  session.step({ ...idle, x: 1, z: -1 }, 0);
   session.player.y += 1; interact();
   assert.equal(session.blocked, false);
   session.player.y = GROUND;
@@ -239,7 +260,7 @@ test('E at the practice dummy opens a paused, repeatable roster editor and other
   const before = { ...session.player };
   session.step({ x: 1, z: 1, commands: ['jump', 'discard'] }, 1);
   assert.deepEqual(session.player, before);
-  assert.equal(session.items.find(item => item.kind === 'branch').state, 'held');
+  assert.equal(shovel.state, 'held');
   for (let i = 0; i < 6; i++) plus.click();
   assert.ok(plus.disabled); assert.equal(number.textContent, '5 名');
   minus.click();
@@ -247,7 +268,7 @@ test('E at the practice dummy opens a paused, repeatable roster editor and other
   apply.click(); draw();
   assert.ok(!session.paused && document.activeElement === get('game'));
   assert.equal(session.peers.length, 4);
-  assert.equal(pickup.querySelector('.label').textContent, '调整陪练');
+  assert.equal(pickup.querySelector('.label').textContent, '点按调整陪练');
   const first = session.peers[0], peerBefore = { ...first };
   interact(); minus.click(); session.step(idle, 2);
   assert.deepEqual(first, peerBefore);
@@ -284,7 +305,7 @@ test('the five-opponent play session creates separate dolls, labels and map mark
   assert.equal(hud.children.length, 4);
 });
 
-test('the campaign belt exposes only unlocked slots, refuses overflow and follows the actual held item', t => {
+test('the campaign belt exchanges a full selected slot and keeps holstered weapons until one is selected', t => {
   let bout;
   const advance = RingBout.prototype.advance;
   t.mock.method(RingBout.prototype, 'advance', function (...args) {
@@ -293,9 +314,9 @@ test('the campaign belt exposes only unlocked slots, refuses overflow and follow
   });
   const { get, scene, session, camera } = sessionFixture(t, { stage: CAMPAIGN[1] });
   const tick = (commands = []) => { session.step({ ...idle, commands }, STEP); session.update(STEP, camera, 900, 600); };
-  const slot = get('slot1'), discard = get('discard-action');
+  const slot = get('slot1'), pickup = get('pickup');
   assert.deepEqual([slot.hidden, get('slot2').hidden, get('slot3').hidden], [false, true, true]);
-  assert.ok(slot.classes.get('empty') && slot.disabled && discard.hidden);
+  assert.ok(slot.classes.get('empty') && slot.disabled && pickup.hidden);
   tick();
   for (const bot of bout.bots) bot.brain.think = () => idle;
   while (bout.phase === 'ready') tick();
@@ -305,24 +326,39 @@ test('the campaign belt exposes only unlocked slots, refuses overflow and follow
   tick(['pickup']);
   assert.equal(slot.attributes.get('aria-label'), '第 1 格，树枝');
   assert.equal(slot.attributes.get('aria-pressed'), 'true');
-  assert.equal(discard.hidden, false);
+  assert.ok(!pickup.hidden && !pickup.disabled && pickup.classes.get('can-drop'));
+  assert.equal(pickup.querySelector('.label').textContent, '长按放下树枝');
   const stone = bout.groundWeapons.find(drop => drop.kind === 'stone');
   move(bout.you, stone.x, stone.y, stone.z);
+  tick();
+  assert.equal(pickup.querySelector('.label').textContent, '点按换成石头');
+  assert.equal(pickup.querySelector('.hold-hint').textContent, '长按放下树枝');
   tick(['pickup']);
-  assert.ok(bout.groundWeapons.includes(stone));
-  assert.equal(get('pickup').disabled, true);
+  assert.equal(bout.you.weapon, 'stone');
+  const old = bout.groundWeapons.at(-1);
+  assert.deepEqual([old.kind, old.x, old.z], ['branch', stone.x, stone.z]);
+  assert.ok(!bout.groundWeapons.includes(stone));
   tick(['slot1']);
   assert.equal(bout.you.weapon, 'fist');
-  assert.ok(discard.hidden);
-  tick(['slot1', 'discard']);
-  assert.equal(bout.projectiles[0].kind, 'branch');
-  assert.ok(scene.getObjectByName('Thrown branch').quaternion.toArray().every(Number.isFinite));
+  assert.equal(get('pickup').disabled, true);
+  assert.equal(get('pickup').querySelector('.label').textContent, '先选中要替换的武器');
+  assert.ok(!pickup.classes.get('can-drop') && pickup.querySelector('.hold-hint').hidden);
+  tick(['pickup']);
+  assert.deepEqual(bout.you.inventory.slots, ['stone']);
+  tick(['slot1', 'pickup']);
+  assert.equal(bout.you.weapon, 'branch');
+  tick(['discard']);
+  assert.equal(bout.projectiles.length, 0);
+  const drop = bout.groundWeapons.at(-1);
+  assert.equal(drop.kind, 'branch');
+  assert.ok(Math.hypot(drop.x - bout.you.player.x, drop.z - bout.you.player.z) < 0.55);
+  assert.ok(scene.getObjectByName('Ground branch'));
   assert.ok(slot.classes.get('empty'));
   tick(['pickup']);
   assert.equal(slot.attributes.get('aria-label'), '第 1 格，石头');
   tick(['tap']);
   for (let i = 0; i < 90 && bout.you.weapon !== 'fist'; i++) tick();
-  assert.ok(slot.classes.get('empty') && discard.hidden);
+  assert.ok(slot.classes.get('empty') && !pickup.classes.get('can-drop'));
   assert.equal(slot.attributes.get('aria-label'), '第 1 格，空栏位');
   bout.you.inventory.take('stone');
   bout.random = () => 0;

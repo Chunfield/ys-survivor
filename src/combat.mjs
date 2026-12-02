@@ -5,9 +5,11 @@ import { makeWeapons } from './weapons.mjs';
 import { BRANCH_TIP, SHOVEL_TIP } from './weapon-models.mjs';
 import { advanceBolts, fireBolt, uprightHit } from './bolts.mjs';
 import { makeBoltFlight } from './bolt-view.mjs';
+import { advanceFireballs, castFireball } from './fireballs.mjs';
+import { makeFireballView } from './fireball-view.mjs';
 import { makePracticeTarget } from './scenery.mjs';
-import { disarmChance, IMPACT_COOLDOWN, TOSS_SPEED, TOSS_LIFT } from './inventory.mjs';
-import { ATTACKS as attacks } from './match-rules.mjs';
+import { disarmChance, IMPACT_COOLDOWN } from './inventory.mjs';
+import { ATTACKS as attacks, chantProgress } from './match-rules.mjs';
 
 export function makeCombat(scene, actor, partners, capacity = 1, random = Math.random) {
   const mover = makeMover(START, PRACTICE_SURFACES, [TARGET]), player = mover.player;
@@ -16,12 +18,13 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
   const palm = new THREE.Vector3(), tip = new THREE.Vector3(), lastPalm = new THREE.Vector3(), lastTip = new THREE.Vector3();
   let heading = actor.root.rotation.y, attack = null, buffered = false, nextLeft = false;
   const bolts = [], flights = makeBoltFlight(scene);
-  let nextBolt = 1, disarmCooldown = 0;
-  function trace(bolt, end) {
-    const wood = targetEntry(bolt, end, 0.045, TARGET, GROUND);
+  const fireballs = [], drawFireballs = makeFireballView(scene);
+  let nextShot = 1, disarmCooldown = 0;
+  function trace(shot, end, radius = 0.045) {
+    const wood = targetEntry(shot, end, radius, TARGET, GROUND);
     let first = Number.isFinite(wood) ? { fraction: wood } : null;
     for (const partner of partners?.active ?? []) {
-      const fraction = uprightHit(bolt, end, partner.player, partner.visual.height);
+      const fraction = uprightHit(shot, end, partner.player, partner.visual.height, 0.34, radius);
       if (Number.isFinite(fraction) && (!first || fraction < first.fraction)) first = { fraction, partner };
     }
     return first;
@@ -38,6 +41,7 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
     attack = null; buffered = false;
   }
   function shove(dx, dz, force) {
+    if (attack?.kind === 'spellbook' && !attack.released) { attack = null; buffered = false; }
     mover.shove(dx, dz, force);
     tryDisarm(attacks.fist.damage, force * 5, dx, dz);
   }
@@ -57,6 +61,10 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
   function beginAttack(input) {
     face(input);
     const kind = weapons.equipped;
+    if (kind === 'spellbook') {
+      if (!input.attackHeld || !player.grounded) return;
+      mover.stopMoving();
+    }
     attack = { kind, left: kind === 'fist' && nextLeft, airborne: !player.grounded,
       elapsed: 0, progress: 0, hit: false, released: false };
     if (kind === 'fist') nextLeft = !nextLeft;
@@ -64,10 +72,14 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
     readHand();
   }
   function act(command, input) {
+    if (attack?.kind === 'spellbook' && !attack.released) {
+      if (command === 'attackUp' || command === 'cancelHold') attack = null;
+      return;
+    }
     if (command === 'jump') { mover.requestJump(); return; }
     if (command === 'dash') { mover.requestDash(input, heading); return; }
     if (attack) {
-      if (command === 'attack' && attacks[attack.kind].duration - attack.elapsed <= 0.14) buffered = true;
+      if (command === 'attack' && attack.kind !== 'spellbook' && attacks[attack.kind].duration - attack.elapsed <= 0.14) buffered = true;
       return;
     }
     if (command === 'attack') beginAttack(input);
@@ -76,16 +88,18 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
       if (facingDummy()) return 'dummy';
       weapons.pickUp(player);
     }
-    else if (command === 'discard') weapons.launchHeld(input.x || input.z ? Math.atan2(input.x, input.z) : heading, TOSS_SPEED, TOSS_LIFT, true);
+    else if (command === 'discard') weapons.putDown(player, heading);
     else weapons.select(command);
   }
   function step(input, dt) {
-    if (!attack) face(input);
-    const committed = attack && attack.progress < 0.68;
+    if (attack?.kind === 'spellbook' && !attack.released && (!input.attackHeld || !player.grounded)) attack = null;
+    const chanting = attack?.kind === 'spellbook' && !attack.released;
+    if (!attack || attack.kind === 'crossbow') face(input);
+    const committed = attack && attack.kind !== 'crossbow' && attack.progress < 0.68;
     const advancing = committed && attacks[attack.kind].reach && attack.progress > 0.18;
     const surge = advancing && player.grounded ? 1.5 * Math.sin(attack.progress * Math.PI) : 0;
     disarmCooldown = Math.max(0, disarmCooldown - dt);
-    const { travel, respawned, impact } = mover.step(input, dt, committed ? 0.68 : 1, surge, heading);
+    const { travel, respawned, impact } = mover.step(input, dt, chanting ? 0 : committed ? 0.68 : 1, surge, heading);
     if (impact) tryDisarm(0, impact.impulse, impact.x, impact.z);
     if (respawned) {
       attack = null; buffered = nextLeft = false; heading = -0.13;
@@ -99,13 +113,21 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
     actor.tick(player, player.y, heading, travel, dt, weapons.equipped, attack);
     weapons.advanceThrows(dt, target.hit, partners?.hit);
     if (bolts.length) advanceBolts(bolts, dt, PRACTICE_SURFACES, trace, arrowHit);
+    if (fireballs.length) advanceFireballs(fireballs, dt, PRACTICE_SURFACES, trace, (ball, hit) => {
+      if (hit.partner) partners.blast(hit.partner, ball);
+      else target.hit(ball.vx, ball.vz, 2.2);
+    });
     if (attack) {
       readHand();
       const timing = attacks[attack.kind];
       if (timing.release !== undefined) {
-        if (!attack.released && attack.progress >= timing.release) {
-          if (attack.kind === 'crossbow') bolts.push(fireBolt(nextBolt++, null, player, heading, partners?.active?.map(p => p.player) ?? [], 1, random));
-          else weapons.throwStone(heading);
+        if (!attack.released && attack.progress + 1e-9 >= timing.release) {
+          if (attack.kind === 'stone') weapons.throwStone(heading);
+          else {
+            const targets = partners?.active?.map(p => p.player) ?? [];
+            if (attack.kind === 'spellbook') fireballs.push(castFireball(nextShot++, null, player, heading, targets));
+            else bolts.push(fireBolt(nextShot++, null, player, heading, targets, 1, random));
+          }
           attack.released = true;
         }
       } else if (!attack.hit && attack.progress >= timing.from && attack.progress <= timing.to) {
@@ -126,7 +148,9 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
       }
     }
     flights(bolts);
+    drawFireballs(fireballs);
     target.tick(dt);
   }
-  return { player, weapons, act, step, shove, get atDummy() { return facingDummy(); }, get busy() { return attack !== null; } };
+  return { player, weapons, act, step, shove, get atDummy() { return facingDummy(); }, get busy() { return attack !== null; },
+    get charge() { return attack && !attack.released ? chantProgress(attack.kind, attack.progress) : null; } };
 }

@@ -1,12 +1,45 @@
-import { WEAPONS } from './weapons.mjs';
+import { CHANT_SECONDS, WEAPONS } from './match-rules.mjs';
+
+export function groundPickupLabel(kind, full, held) {
+  if (!full) return '拾取' + WEAPONS[kind].name;
+  if (held === 'fist') return '先选中要替换的武器';
+  return '换成' + WEAPONS[kind].name;
+}
+
+export function makePickupPrompt(button) {
+  const label = button.querySelector('.label'), hint = button.querySelector('.hold-hint');
+  return function show(tap = '', heldName = '', canTap = true) {
+    const drop = heldName ? '长按放下' + heldName : '';
+    const primary = tap && drop && canTap ? '点按' + tap : tap || drop;
+    const secondary = tap && drop ? drop : '';
+    const disabled = !drop && !(tap && canTap);
+    if (button.hidden !== !primary) button.hidden = !primary;
+    if (button.disabled !== disabled) button.disabled = disabled;
+    button.classList.toggle('can-drop', !!drop);
+    if (label.textContent !== primary) label.textContent = primary;
+    if (hint.textContent !== secondary) hint.textContent = secondary;
+    if (hint.hidden !== !secondary) hint.hidden = !secondary;
+  };
+}
+
+export function showAttackAction(button, label, action, charge) {
+  const charging = charge != null;
+  button.classList.toggle('chanting', charging);
+  if (charging) {
+    button.style.setProperty('--chant', Math.floor(100 * charge) + '%');
+    const elapsed = Math.floor(charge * CHANT_SECONDS * 10) / 10;
+    action = '吟唱 ' + elapsed.toFixed(1) + ' / ' + CHANT_SECONDS + ' 秒';
+  }
+  if (label.textContent !== action) label.textContent = action;
+}
 
 export function makeWeaponBelt(hud) {
   const cells = Array.from(hud.querySelectorAll('.slot'), button => ({
     button, icon: button.querySelector('.icon'), label: button.querySelector('.slot-name'),
   }));
-  const discard = hud.querySelector('#discard-action'), notice = hud.querySelector('#weapon-loss');
+  const notice = hud.querySelector('#weapon-loss');
   let seen = 0, until = 0;
-  return function update({ slots, selected, lastDisarm }, locked, holdingDrink = false) {
+  return function update({ slots, selected, lastDisarm }, locked) {
     const count = lastDisarm?.count ?? 0;
     if (seen !== count) {
       seen = count;
@@ -15,9 +48,6 @@ export function makeWeaponBelt(hud) {
     }
     if (until && performance.now() >= until) until = 0;
     if (notice.hidden !== !until) notice.hidden = !until;
-    const emptyHand = selected < 0 && !holdingDrink;
-    if (discard.hidden !== emptyHand) discard.hidden = emptyHand;
-    if (discard.disabled !== locked) discard.disabled = locked;
     for (const [index, cell] of cells.entries()) {
       const { button, icon, label } = cell;
       const kind = slots[index], active = !!kind && selected === index;

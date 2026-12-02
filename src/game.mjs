@@ -168,7 +168,7 @@ function setModeName(name) {
 function describeBout(stage) {
   setModeName('战役 · 第 ' + stage.number + ' / ' + CAMPAIGN.length + ' 关 · ' + stage.name);
   const vehicleHelp = stage.vehicles.length ? '靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。' : '';
-  document.getElementById('instructions').textContent = '将所有对手打下浮台获胜。WASD 或方向键移动，空格跳台。J 攻击，K 重推。E 拾取地面物品，1、2、3 选择已解锁的栏位，再按一次收起。L 朝面前抛出手中物品。重击和猛烈碰撞更容易击落武器。通关第 2、4 关各解锁一格。拿到饮料后长按 J 五秒获得强化。' +
+  document.getElementById('instructions').textContent = '将所有对手打下浮台获胜。WASD 或方向键移动，空格跳台。J 攻击，K 重推。点按 E 拾取地面物品，满栏时替换手持武器。长按 E 0.4 秒将手中物品放在脚边。1、2、3 选择已解锁的栏位，再按一次收起。重击和猛烈碰撞更容易击落武器。通关第 2、4 关各解锁一格。拿到饮料后长按 J 五秒获得强化。' +
     vehicleHelp + '按 Esc 暂停或继续。';
 }
 
@@ -194,7 +194,7 @@ if (route.mode === 'menu') {
       exit.textContent = '返回主菜单';
     } else {
       setModeName('练习模式');
-      document.getElementById('instructions').textContent = '靠近并面向练习假人，按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。E 拾取地上武器，数字键选择栏位，再按一次收起，L 抛出。按 Esc 暂停。';
+      document.getElementById('instructions').textContent = '靠近并面向练习假人，点按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。点按 E 拾取地上武器，满栏时替换手持武器。长按 E 0.4 秒将武器放在脚边。数字键选择栏位，再按一次收起。按 Esc 暂停。';
     }
   } else {
     setModeName('联机对战');

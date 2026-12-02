@@ -4,7 +4,8 @@ import { afterBattle, campaignStage, readUnlockedSlots, rewardWeaponSlots } from
 import { RingBout, edgeDistance } from './ring-bout.mjs';
 import { makeRingView } from './ring-view.mjs';
 import { WEAPONS } from './weapons.mjs';
-import { makeWeaponBelt } from './weapon-belt.mjs';
+import { groundPickupLabel, makePickupPrompt, makeWeaponBelt, showAttackAction } from './weapon-belt.mjs';
+import { chantProgress } from './match-rules.mjs';
 import { SIP_SECONDS, BOOST_SECONDS } from './energy.mjs';
 import { HEAVY_COOLDOWN, HEAVY_MISS_RECOVERY, STRIKES } from './ring-physics.mjs';
 
@@ -38,7 +39,7 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
       labels.push(node);
     }
     for (let i = bout.botCount; i < labels.length; i++) labels[i].hidden = true;
-    hud.querySelector('.movement').textContent = '空格跳台 · E 拾取 · L 抛出' + (bout.chair ? ' · F 上下车' : '');
+    hud.querySelector('.movement').textContent = '空格跳台 · 点按 E 拾取 · 长按 E 放下' + (bout.chair ? ' · F 上下车' : '');
     byId('map').setAttribute('aria-label', '浮台。箭头是 YS，彩色圆点是' + opponent +
       '，黄色圆点是武器，绿色菱形是功能饮料。' + (bout.chair ? '青色车轮是轮椅。' : ''));
   }
@@ -47,7 +48,7 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
     dash = byId('dash-action'),
     dashName = dash.querySelector('.label'),
     jump = byId('jump-action');
-  const pickupName = pickup.querySelector('.label'),
+  const showPickup = makePickupPrompt(pickup),
     energy = byId('energy-readout'),
     energyLabel = byId('energy-label'),
     energyTime = byId('energy-time'),
@@ -145,7 +146,7 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
         const winding = bot.attack?.kind === 'heavy' && bot.attack.age < STRIKES.heavy.time * STRIKES.heavy.from;
         node.classList.toggle('winding', winding);
         const name = opponent + (bout.botCount === 1 ? ' AI' : ' ' + (i + 1));
-        setText(node, name + (bot.bolts.length ? ' · 中箭 ×' + bot.bolts.length : '') + (winding ? ' · 蓄力' : ''));
+        setText(node, name + (bot.bolts.length ? ' · 中箭 ×' + bot.bolts.length : '') + (bot.chanting ? ' · 吟唱' : winding ? ' · 蓄力' : ''));
       });
       setText(team, opponent + ' ' + bout.activeBots.length + ' / ' + bout.botCount);
       const f = bout.you,
@@ -160,23 +161,27 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
       else if (f.stagger > 0.24) text = '失去平衡';
       setText(banner, text);
       banner.classList.toggle('edge', fighting && warning);
-      updateBelt(f.inventory, !fighting || locked, f.hasDrink);
-      setText(attackName, f.drinking ? '饮用中' : WEAPONS[f.weapon].action);
-      attack.disabled = !fighting || (locked && !f.drinking);
+      updateBelt(f.inventory, !fighting || locked);
+      const charge = f.chanting ? chantProgress('spellbook', f.attack.age / STRIKES.spellbook.time) : null;
+      showAttackAction(attack, attackName, f.drinking ? '饮用中' : WEAPONS[f.weapon].action, charge);
+      attack.disabled = !fighting || (locked && !f.drinking && !f.chanting);
       heavy.disabled = !fighting || !f.canHeavy;
       const remaining = (Math.ceil(f.heavyCooldown * 10) / 10).toFixed(1);
       setText(heavyName, f.heavyRecovery > 0 ? '推空收招' :
         f.heavyCooldown > 0 ? '重推 ' + remaining + 's' : '重推');
       attack.classList.toggle('striking', !!f.attack);
-      const available = bout.nearestPickup(f);
-      const near = available ?? bout.nearestPickup(f, true);
-      pickup.disabled = !available;
-      pickup.hidden = !fighting || locked || !near;
-      if (near) setText(pickupName, !available ? '武器栏已满' : near.kind === 'drink' ? '拿起功能饮料' : '拾取' + WEAPONS[near.kind].name);
+      if (fighting && !locked) {
+        const available = bout.nearestPickup(f), near = available ?? bout.nearestPickup(f, true);
+        const tap = !near ? '' : near.kind === 'drink' ? '拿起功能饮料' : groundPickupLabel(near.kind, f.inventory.full, f.weapon);
+        const drinkInHand = f.hasDrink && (f.drinking || f.weapon === 'fist');
+        const heldName = drinkInHand ? '功能饮料' : f.weapon === 'fist' ? '' : WEAPONS[f.weapon].name;
+        showPickup(tap, heldName, !!available);
+      } else showPickup();
       ride.hidden = !fighting || (!f.seated && !bout.chair?.canMount(f));
       ride.disabled = f.seated && !bout.chair.exitPoint(bout.activeBots);
       setText(rideName, f.seated ? '下车' : '坐上轮椅');
-      jump.disabled = f.seated || f.heavyRecovery > 0;
+      jump.disabled = f.seated || f.heavyRecovery > 0 || f.chanting;
+      dash.disabled = f.chanting;
       setText(dashName, f.seated ? '长按冲撞' : '短冲');
       dash.classList.toggle('mounted', f.seated);
       if (f.seated) dash.style.setProperty('--charge', Math.round(100 * bout.chair.charge) + '%');
@@ -185,6 +190,8 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
         energy.classList.toggle('powered', f.boostLeft > 0 && !f.drinking);
         const label = f.drinking
           ? '正在饮用'
+          : f.hasDrink && f.weapon === 'spellbook'
+            ? '收起魔法书后长按 J 饮用'
           : f.hasDrink
             ? f.boostLeft > 0
               ? '强化中 · 长按攻击再饮用'

@@ -118,14 +118,79 @@ test('Escape respects other dialogs, and the online match keeps ticking behind i
   assert.equal(menu.open, false);
 });
 
-test('the numbered keys select slots and L or a touch click emits a single discard', t => {
-  const { pad, key, get } = controls(t), button = get('discard-action');
-  button.dataset = { command: 'discard' };
-  const input = makeInput(pad, [button]);
+test('E taps interact on release and a 400 ms hold drops exactly once, even between frames', t => {
+  const { pad, key } = controls(t), input = makeInput(pad, []);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
   for (const code of ['Digit1', 'Digit2', 'Digit3', 'KeyL']) {
     key(code); key(code, 'keydown', true); key(code, 'keyup');
   }
-  assert.deepEqual(input.read().commands, ['slot1', 'slot2', 'slot3', 'discard']);
-  button.click();
+  assert.deepEqual(input.read().commands, ['slot1', 'slot2', 'slot3']);
+
+  key('KeyE'); now += 399;
+  assert.deepEqual(input.read().commands, []);
+  key('KeyE', 'keyup');
+  assert.deepEqual(input.read().commands, ['pickup']);
+
+  key('KeyE'); now += 200; key('KeyE', 'keydown', true); now += 200;
   assert.deepEqual(input.read().commands, ['discard']);
+  now += 1200; key('KeyE', 'keydown', true);
+  assert.deepEqual(input.read().commands, []);
+  key('KeyE', 'keyup');
+  assert.deepEqual(input.read().commands, []);
+
+  key('KeyE'); now += 425; key('KeyE', 'keyup');
+  assert.deepEqual(input.read().commands, ['discard']);
+});
+
+test('the E button shares its hold with the keyboard, shows progress and consumes the resulting click', t => {
+  const { pad, key, get } = controls(t), button = get('pickup');
+  let now = 10;
+  t.mock.method(performance, 'now', () => now);
+  const style = new Map();
+  Object.assign(button, { dataset: { command: 'pickup' }, setPointerCapture() {},
+    style: { setProperty: (k, v) => style.set(k, v), removeProperty: k => style.delete(k) } });
+  const input = makeInput(pad, [button]);
+  const pointer = (type, target = button) => target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }),
+    { button: 0, pointerType: 'touch', pointerId: 3, detail: type === 'click' ? 1 : 0 }));
+
+  pointer('pointerdown'); now += 200;
+  assert.deepEqual(input.read().commands, []); assert.equal(style.get('--hold-fill'), '50%');
+  key('KeyE'); pointer('pointerup', window); now += 200;
+  assert.deepEqual(input.read().commands, ['discard']);
+  key('KeyE', 'keyup'); pointer('lostpointercapture'); pointer('click');
+  assert.deepEqual(input.read().commands, []);
+  assert.equal(style.has('--hold-fill'), false);
+
+  pointer('pointerdown'); now += 100; pointer('pointerup'); pointer('click');
+  assert.deepEqual(input.read().commands, ['pickup']);
+  pointer('pointerdown'); now += 400;
+  assert.deepEqual(input.read().commands, ['discard']);
+  pointer('pointerup'); pointer('click');
+  assert.deepEqual(input.read().commands, []);
+  pointer('pointerdown'); now += 360; pointer('pointercancel', window);
+  now += 60; pointer('lostpointercapture'); pointer('pointerup');
+  assert.deepEqual(input.read().commands, []);
+  button.click();
+  assert.deepEqual(input.read().commands, ['pickup']);
+});
+
+test('a pending E press is cancelled by pause, blur, loss of visibility or a blocked session', t => {
+  const { pad, key } = controls(t);
+  let now = 0, blocked = false;
+  t.mock.method(performance, 'now', () => now);
+  const input = makeInput(pad, [], () => blocked);
+  for (const interrupt of [
+    () => input.pause(),
+    () => window.dispatchEvent(new Event('blur')),
+    () => { document.hidden = true; document.dispatchEvent(new Event('visibilitychange')); },
+    () => { blocked = true; input.read(); },
+  ]) {
+    key('KeyE'); now += 300; interrupt(); now += 1000;
+    blocked = false; document.hidden = false;
+    key('KeyE', 'keydown', true); key('KeyE', 'keyup');
+    assert.deepEqual(input.read().commands, []);
+  }
+  key('KeyE'); key('KeyE', 'keyup');
+  assert.deepEqual(input.read().commands, ['pickup']);
 });

@@ -96,5 +96,8 @@ export function makeMover(spawn = START, surfaces = DOCK_SURFACES, obstacles = [
     }
     return { travel: Math.hypot(p.x - oldX, p.z - oldZ), respawned: false, impact };
   }
-  return { player: p, requestJump, requestDash, shove, step };
+  function stopMoving() {
+    p.vx = p.vz = p.dash = jumpBuffer = 0;
+  }
+  return { player: p, requestJump, requestDash, stopMoving, shove, step };
 }

@@ -1,7 +1,6 @@
 import { WEAPON_KINDS } from './match-rules.mjs';
 
 export const MAX_WEAPON_SLOTS = 3;
-export const TOSS_SPEED = 6.8, TOSS_LIFT = 3.1;
 export const IMPACT_COOLDOWN = 0.32;
 export const SLOT_COMMANDS = ['slot1', 'slot2', 'slot3'];
 export const isWeapon = kind => WEAPON_KINDS.includes(kind);
@@ -25,6 +24,14 @@ export class WeaponInventory {
     this.slots[empty] = kind;
     this.selected = empty;
     return true;
+  }
+  // Ground pickups can exchange the selected slot. A holstered loadout has no exchange target.
+  collectGround(kind) {
+    if (this.take(kind)) return null;
+    if (this.selected < 0 || !isWeapon(kind)) return undefined;
+    const previous = this.weapon;
+    this.slots[this.selected] = kind;
+    return previous;
   }
   select(command) {
     if (command === 'fist') { this.selected = -1; return; }

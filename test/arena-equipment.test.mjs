@@ -374,7 +374,8 @@ test('a charged physical wheelchair contact imparts momentum and an off-deck rid
   assert.equal(fall.drinks.cans.length, 2);
 });
 
-test('keyboard and simultaneous touch controls distinguish hold, release and cancellation', (t) => {
+for (const ringControls of [false, true]) test('keyboard and touch holds survive mixed inputs in ' +
+  (ringControls ? 'campaign' : 'practice and online'), (t) => {
   const oldWindow = globalThis.window,
     oldDocument = globalThis.document;
   const win = (globalThis.window = new EventTarget()),
@@ -394,31 +395,31 @@ test('keyboard and simultaneous touch controls distinguish hold, release and can
   });
   const attack = button('attack'),
     dash = button('dash');
-  const input = makeInput(pad, [attack, dash], () => false, true);
+  const input = makeInput(pad, [attack, dash], () => false, ringControls);
   const emit = (target, type, props = {}) =>
     target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), props));
   emit(win, 'keydown', { code: 'KeyF' });
   emit(win, 'keydown', { code: 'KeyJ' });
   emit(win, 'keydown', { code: 'KeyJ', repeat: true });
   assert.equal(emit(attack, 'pointerdown', { pointerId: 12, button: 0 }), false);
-  assert.deepEqual(input.read().commands, ['ride', 'attack']);
+  assert.deepEqual(input.read().commands, ringControls ? ['ride', 'attack'] : ['attack']);
   emit(win, 'keyup', { code: 'KeyJ' });
   assert.ok(input.read().attackHeld);
   emit(pad, 'pointerdown', { pointerId: 4, button: 0, clientX: 82, clientY: 50 });
-  assert.equal(emit(dash, 'pointerdown', { pointerId: 15, button: 0 }), false);
+  assert.equal(emit(dash, 'pointerdown', { pointerId: 15, button: 0 }), !ringControls);
   const moving = input.read();
-  assert.ok(moving.attackHeld && moving.dashHeld && moving.x === 1);
+  assert.ok(moving.attackHeld && moving.dashHeld === ringControls && moving.x === 1);
   assert.deepEqual(moving.commands, ['dash']);
   emit(attack, 'pointerup', { pointerId: 12 });
   emit(attack, 'lostpointercapture', { pointerId: 12 });
   assert.deepEqual(input.read().commands, ['attackUp']);
-  assert.ok(!input.read().attackHeld && input.read().dashHeld);
+  assert.ok(!input.read().attackHeld && input.read().dashHeld === ringControls);
   emit(attack, 'pointerdown', { pointerId: 18, button: 0 });
   emit(win, 'pointercancel', { pointerId: 18 });
   assert.deepEqual(input.read().commands, ['attack', 'cancelHold']);
   emit(win, 'keydown', { code: 'ShiftLeft' });
   emit(win, 'pointerup', { pointerId: 15 });
-  assert.ok(input.read().dashHeld);
+  assert.equal(input.read().dashHeld, ringControls);
   emit(win, 'keydown', { code: 'KeyJ' });
   input.read();
   emit(win, 'blur');
@@ -477,15 +478,13 @@ test('discarding the drink in hand cancels drinking and leaves a recoverable can
   you.inventory.take('branch');
   bout.advance({ ...still, commands: ['pickup', 'attack'], attackHeld: true }, STEP);
   assert.ok(you.drinking);
+  const before = bout.drinks.cans.length;
   bout.advance({ ...still, x: 1, commands: ['discard'], attackHeld: true }, STEP);
   assert.ok(!you.hasDrink && !you.drinking && you.weapon === 'branch');
-  const [drop] = bout.projectiles;
-  assert.ok(drop.kind === 'drink' && drop.body.velocity.x > 5);
-  const before = bout.drinks.cans.length;
-  ticks(bout, 140);
+  assert.equal(bout.projectiles.length, 0);
   assert.equal(bout.drinks.cans.length, before + 1);
   const can = bout.drinks.cans.at(-1);
-  moveTo(you, can.x, can.y, can.z);
+  assert.ok(Math.hypot(can.x - you.player.x, can.z - you.player.z) < 0.55);
   bout.advance({ ...still, commands: ['pickup'] }, STEP);
   assert.ok(you.hasDrink && you.weapon === 'branch');
 });

@@ -87,6 +87,20 @@ export function floorAt(x, z, surfaces = DOCK_SURFACES) {
   return surface ? topAt(surface, x, z) : -Infinity;
 }
 
+export function dropAtFeet(feet, heading, surfaces = DOCK_SURFACES, nearbyItems = []) {
+  const origin = safeDrop({ x: feet.x, z: feet.z }, 0.35, surfaces);
+  const floor = surfaceAt(origin.x, origin.z, surfaces);
+  const dx = 0.42 * Math.cos(heading), dz = -0.42 * Math.sin(heading);
+  for (const [ox, oz] of [[dx, dz], [-dx, -dz], [dz, -dx], [-dz, dx]]) {
+    const x = origin.x + ox, z = origin.z + oz;
+    if (surfaceAt(x, z, surfaces) !== floor) continue;
+    const y = topAt(floor, x, z);
+    if (!nearbyItems.some(item => Math.abs(item.y - y) < 0.4 && Math.hypot(item.x - x, item.z - z) < 0.36))
+      return { x, y, z };
+  }
+  return { ...origin, y: topAt(floor, origin.x, origin.z) };
+}
+
 // A capsule can follow the grade of a ramp but cannot run up a container wall.
 export function blockedAt(x, z, footY, radius, stepHeight = 0.115, surfaces = DOCK_SURFACES) {
   for (const s of surfaces) {
@@ -117,6 +131,27 @@ export function seededRandom(seed) {
     s = (Math.imul(1664525, s) + 1013904223) >>> 0;
     return s / 4294967296;
   };
+}
+
+function terrainEntry(a, b, s, radius) {
+  let enter = 0, leave = 1;
+  function inside(start, end) {
+    if (start < 0 && end < 0) return false;
+    if (start < 0) enter = Math.max(enter, start / (start - end));
+    if (end < 0) leave = Math.min(leave, start / (start - end));
+    return enter <= leave;
+  }
+  const topMargin = radius ? radius * Math.hypot(1, s.slopeX, s.slopeZ) : 0;
+  return inside(a.x - s.x0 + radius, b.x - s.x0 + radius) && inside(s.x1 + radius - a.x, s.x1 + radius - b.x) &&
+    inside(a.z - s.z0 + radius, b.z - s.z0 + radius) && inside(s.z1 + radius - a.z, s.z1 + radius - b.z) &&
+    inside(a.y - s.base + radius, b.y - s.base + radius) &&
+    inside(topAt(s, a.x, a.z) + topMargin - a.y, topAt(s, b.x, b.z) + topMargin - b.y) ? enter : Infinity;
+}
+
+export function firstTerrainEntry(a, b, surfaces, radius = 0) {
+  let first = Infinity;
+  for (const surface of surfaces) first = Math.min(first, terrainEntry(a, b, surface, radius));
+  return first;
 }
 
 // First intersection of a swept point with the upright hit cylinder.

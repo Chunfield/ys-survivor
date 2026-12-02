@@ -1,16 +1,17 @@
 import { makeMover } from '../src/motion.mjs';
 import { normalizeLook } from '../src/appearance.mjs';
-import { WATER, GROUND, TARGET, RESIDENT, DOCK_SURFACES, targetEntry, blockedAt, floorAt, safeDrop, touchesTarget } from '../src/world.mjs';
-import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
+import { WATER, GROUND, TARGET, RESIDENT, DOCK_SURFACES, targetEntry, blockedAt, dropAtFeet, floorAt, safeDrop, touchesTarget } from '../src/world.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, FIREBALL, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
 
 import { fireBolt, advanceBolts, stickBolt, uprightAnchor, uprightHit } from '../src/bolts.mjs';
-import { WeaponInventory, SLOT_COMMANDS, MAX_WEAPON_SLOTS, disarmChance, IMPACT_COOLDOWN, TOSS_SPEED, TOSS_LIFT } from '../src/inventory.mjs';
+import { advanceFireballs, castFireball } from '../src/fireballs.mjs';
+import { WeaponInventory, SLOT_COMMANDS, MAX_WEAPON_SLOTS, disarmChance, IMPACT_COOLDOWN } from '../src/inventory.mjs';
 
 const SPAWNS = [
   { x: -0.95, z: 1.55 }, { x: 0.95, z: 1.55 }, { x: -1.7, z: -0.55 },
   { x: 2.8, z: -1.75 }, { x: -2.1, z: 3.12 }, { x: 2.95, z: 3.12 },
 ];
-const COMMANDS = new Set(['jump', 'dash', 'attack', 'pickup', 'discard', ...SLOT_COMMANDS]);
+const COMMANDS = new Set(['jump', 'dash', 'attack', 'attackUp', 'cancelHold', 'pickup', 'discard', ...SLOT_COMMANDS]);
 const clampAxis = n => Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0;
 
 function spawn(person, now) {
@@ -77,8 +78,9 @@ export class Match {
     this.phase = 'waiting';
     this.winner = null;
     this.restartAt = 0;
-    this.nextItem = 1; this.nextBolt = 1;
+    this.nextItem = 1; this.nextShot = 1;
     this.bolts = [];
+    this.fireballs = [];
     this.round = 0;
     this.stockArena();
   }
@@ -89,8 +91,10 @@ export class Match {
   stockArena() {
     this.items.clear();
     this.bolts.length = 0;
+    this.fireballs.length = 0;
     const weapons = ['branch', 'stone', 'branch', 'shovel', 'crossbow', 'stone'];
     for (const [i, spawn] of SPAWNS.entries()) this.putOnGround(weapons[i], spawn.x, spawn.z);
+    this.putOnGround('spellbook', 0.25, -3.35);
   }
   join(look, capacity = 1) {
     if (this.players.size >= CAPACITY) return null;
@@ -108,6 +112,7 @@ export class Match {
     for (const kind of p.inventory.slots) if (kind) this.putOnGround(kind, p.mover.player.x, p.mover.player.z);
     this.players.delete(slot);
     this.bolts = this.bolts.filter(bolt => bolt.owner !== slot);
+    this.fireballs = this.fireballs.filter(ball => ball.owner !== slot);
     for (const item of this.items.values()) {
       if (item.owner === slot) item.owner = null;
     }
@@ -128,6 +133,7 @@ export class Match {
     if (!p || !p.hp || this.phase === 'finished' || input?.type !== 'input') return;
     p.input.x = clampAxis(input.x);
     p.input.z = clampAxis(input.z);
+    p.input.attackHeld = input.attackHeld === true;
     p.inputAt = this.now;
     if (Array.isArray(input.commands)) {
       for (const kind of input.commands.slice(0, 8)) if (COMMANDS.has(kind)) p.commands.add(kind);
@@ -136,23 +142,44 @@ export class Match {
   beginAttack(p) {
     if (this.phase !== 'playing') return;
     const kind = p.inventory.weapon;
+    if (kind === 'spellbook') {
+      if (!p.input.attackHeld || !p.mover.player.grounded) return;
+      p.mover.stopMoving();
+    }
     p.attack = { kind, age: 0, progress: 0, spent: false, left: kind === 'fist' && p.nextLeft, airborne: !p.mover.player.grounded };
     if (kind === 'fist') p.nextLeft = !p.nextLeft;
   }
   commands(p) {
-    if (!p.attack && (p.input.x || p.input.z)) p.heading = Math.atan2(p.input.x, p.input.z);
+    if (p.attack?.kind === 'spellbook' && !p.attack.spent && (!p.input.attackHeld || !p.mover.player.grounded)) p.attack = null;
+    if ((!p.attack || p.attack.kind === 'crossbow') && (p.input.x || p.input.z)) p.heading = Math.atan2(p.input.x, p.input.z);
     for (const cmd of p.commands) {
+      if (p.attack?.kind === 'spellbook' && !p.attack.spent) {
+        if (cmd === 'attackUp' || cmd === 'cancelHold') p.attack = null;
+        continue;
+      }
       if (cmd === 'jump') p.mover.requestJump();
       else if (cmd === 'dash') p.mover.requestDash(p.input, p.heading);
       else if (cmd === 'attack') {
         if (!p.attack) this.beginAttack(p);
-        else if (ATTACKS[p.attack.kind].duration - p.attack.age <= 0.14) p.buffer = true;
-      } else if (!p.attack && cmd === 'pickup' && !p.inventory.full) {
+        else if (p.attack.kind !== 'spellbook' && ATTACKS[p.attack.kind].duration - p.attack.age <= 0.14) p.buffer = true;
+      } else if (!p.attack && cmd === 'pickup') {
         const target = nearbyPickup(p, this.items);
         if (target === 'resident') p.inventory.take('stone');
-        else if (target && p.inventory.take(target.kind)) this.items.delete(target.id);
-      } else if (!p.attack && cmd === 'discard') this.launch(p, p.heading, TOSS_SPEED, TOSS_LIFT, true);
-      else if (!p.attack) p.inventory.select(cmd);
+        else if (target) {
+          const previous = p.inventory.collectGround(target.kind);
+          if (previous !== undefined) {
+            this.items.delete(target.id);
+            if (previous) this.putOnGround(previous, target.x, target.z);
+          }
+        }
+      } else if (!p.attack && cmd === 'discard') {
+        const kind = p.inventory.release();
+        if (kind) {
+          const ground = [...this.items.values()].filter(item => !item.air);
+          const spot = dropAtFeet(p.mover.player, p.heading, DOCK_SURFACES, ground);
+          this.putOnGround(kind, spot.x, spot.z);
+        }
+      } else if (!p.attack) p.inventory.select(cmd);
     }
     p.commands.clear();
   }
@@ -173,6 +200,7 @@ export class Match {
   }
   damage(victim, attacker, amount, impulse, dx, dz) {
     if (this.phase !== 'playing' || !victim.hp || this.now < victim.immuneUntil) return;
+    if (victim.attack?.kind === 'spellbook' && !victim.attack.spent) victim.attack = null;
     this.tryDisarm(victim, amount, impulse, dx, dz);
     victim.hp = Math.max(0, victim.hp - amount);
     if (!victim.hp) this.knockout(victim, attacker);
@@ -201,12 +229,14 @@ export class Match {
     a.age += dt;
     a.progress = Math.min(1, a.age / rules.duration);
     const dx = Math.sin(p.heading), dz = Math.cos(p.heading);
-    if (rules.release !== undefined && !a.spent && a.progress >= rules.release) {
+    if (rules.release !== undefined && !a.spent && a.progress + 1e-9 >= rules.release) {
       a.spent = true;
-      if (a.kind === 'crossbow') {
+      if (a.kind === 'stone') this.launch(p, p.heading, 8.2, 2.5, true);
+      else {
         const targets = [...this.players.values()].filter(other => other !== p && other.hp).map(other => other.mover.player);
-        this.bolts.push(fireBolt(this.nextBolt++, p.slot, body, p.heading, targets, 1, this.random));
-      } else this.launch(p, p.heading, 8.2, 2.5, true);
+        if (a.kind === 'spellbook') this.fireballs.push(castFireball(this.nextShot++, p.slot, body, p.heading, targets));
+        else this.bolts.push(fireBolt(this.nextShot++, p.slot, body, p.heading, targets, 1, this.random));
+      }
     } else if (rules.reach && !a.spent && a.progress >= rules.from && a.progress <= rules.to) {
       const from = { x: body.x, y: body.y + 0.94, z: body.z };
       const to = { x: from.x + dx * rules.reach, y: from.y + (a.airborne ? -0.3 : 0), z: from.z + dz * rules.reach };
@@ -238,24 +268,36 @@ export class Match {
     victim.mover.shove(dx, dz, strength);
     victim.lastPush = { attacker, time: this.now };
   }
-  stepBolts(dt) {
-    advanceBolts(this.bolts, dt, DOCK_SURFACES, (bolt, end) => {
-      const post = Math.min(targetEntry(bolt, end, 0.045, TARGET, GROUND),
-        uprightHit(bolt, end, { ...RESIDENT, y: floorAt(RESIDENT.x, RESIDENT.z) }, 1.95, RESIDENT.radius));
+  stepShots(dt) {
+    const trace = (shot, end, radius = 0.045) => {
+      const post = Math.min(targetEntry(shot, end, radius, TARGET, GROUND),
+        uprightHit(shot, end, { ...RESIDENT, y: floorAt(RESIDENT.x, RESIDENT.z) }, 1.95, RESIDENT.radius, radius));
       let first = Number.isFinite(post) ? { fraction: post } : null;
       for (const p of this.players.values()) {
-        if (p.slot === bolt.owner || !p.hp || this.now < p.immuneUntil) continue;
-        const fraction = uprightHit(bolt, end, p.mover.player);
+        if (p.slot === shot.owner || !p.hp || this.now < p.immuneUntil) continue;
+        const fraction = uprightHit(shot, end, p.mover.player, 1.9, 0.34, radius);
         if (Number.isFinite(fraction) && (!first || fraction < first.fraction)) first = { target: p, fraction };
       }
       return first;
-    }, (bolt, hit, point) => {
+    };
+    if (this.bolts.length) advanceBolts(this.bolts, dt, DOCK_SURFACES, trace, (bolt, hit, point) => {
       const p = hit.target;
       if (!p || this.phase !== 'playing') return;
       const shooter = this.players.get(bolt.owner);
       const scale = stickBolt(p.bolts, bolt.id, uprightAnchor(bolt, point, p.mover.player, p.heading));
       this.damage(p, shooter, ATTACKS.crossbow.damage, 35 * BOLT_IMPACT_GAIN * scale, bolt.vx, bolt.vz);
       if (p.hp) this.push(p, shooter, bolt.vx, bolt.vz, BOLT_SHOVE * scale);
+    });
+    if (this.fireballs.length) advanceFireballs(this.fireballs, dt, DOCK_SURFACES, trace, (ball, hit) => {
+      const p = hit.target;
+      if (!p || this.phase !== 'playing') return;
+      const caster = this.players.get(ball.owner);
+      this.damage(p, caster, ATTACKS.spellbook.damage, FIREBALL.impulse, ball.vx, ball.vz);
+      if (!p.hp) return;
+      this.push(p, caster, ball.vx, ball.vz, FIREBALL.shove);
+      p.mover.player.grounded = false;
+      p.mover.player.vy = Math.max(p.mover.player.vy, FIREBALL.lift);
+      p.attack = null; p.buffer = false;
     });
   }
   advanceThrows(dt) {
@@ -271,7 +313,7 @@ export class Match {
       if (s.damaging && !wall && this.phase === 'playing') {
         for (const p of this.players.values()) {
           if (p.slot === s.owner || !p.hp || p.immuneUntil > this.now || !intersects(prev, s, p, 0.14)) continue;
-          this.damage(p, this.players.get(s.owner), WEAPONS[s.kind].toss.damage,
+          this.damage(p, this.players.get(s.owner), ATTACKS.stone.damage,
             Math.hypot(s.vx, s.vy, s.vz) * 3.8, s.vx, s.vz);
           hit = true;
           break;
@@ -297,7 +339,8 @@ export class Match {
       }
       if (this.now - p.inputAt > 0.35) p.input = { x: 0, z: 0 };
       this.commands(p);
-      const scale = p.attack && p.attack.progress < 0.68 ? 0.68 : 1;
+      const chanting = p.attack?.kind === 'spellbook' && !p.attack.spent;
+      const scale = chanting ? 0 : p.attack && p.attack.kind !== 'crossbow' && p.attack.progress < 0.68 ? 0.68 : 1;
       const result = p.mover.step(p.input, dt, scale, 0, p.heading);
       if (result.respawned) {
         const push = p.lastPush;
@@ -310,7 +353,7 @@ export class Match {
     separatePlayers(players, (p, damage, impulse, x, z) => this.tryDisarm(p, damage, impulse, x, z));
     for (const p of players) if (p.hp && this.phase === 'playing') this.strike(p, dt);
     this.advanceThrows(dt);
-    if (this.bolts.length && this.phase === 'playing') this.stepBolts(dt);
+    if ((this.bolts.length || this.fireballs.length) && this.phase === 'playing') this.stepShots(dt);
   }
   snapshot() {
     return {
@@ -321,10 +364,11 @@ export class Match {
         const available = p.hp && nearbyPickup(p, this.items);
         return { slot: p.slot, look: p.look, bolts: [...p.bolts], x, y, z, vy, grounded, dash, landing, heading: p.heading, life: p.life, hp: p.hp,
           score: p.score, weapon: p.inventory.weapon, slots: [...p.inventory.slots], selected: p.inventory.selected, lastDisarm: p.inventory.lastDisarm, revive: Math.max(0, p.reviveAt - this.now),
-          shield: p.immuneUntil > this.now, pickup: !available ? null : p.inventory.full ? 'full' : available === 'resident' ? 'refill' : available.kind,
+          shield: p.immuneUntil > this.now, pickup: !available ? null : available === 'resident' ? (p.inventory.full ? 'full' : 'refill') : available.kind,
           attack: a ? { kind: a.kind, progress: a.progress, left: a.left, airborne: a.airborne } : null };
       }),
       bolts: this.bolts.map(({ id, x, y, z, vx, vy, vz }) => ({ id, x, y, z, vx, vy, vz })),
+      fireballs: this.fireballs.map(({ id, x, y, z, vx, vy, vz, burst, life }) => ({ id, x, y, z, vx, vy, vz, burst, life })),
       items: Array.from(this.items.values(), s => ({ id: s.id, kind: s.kind, x: s.x, y: s.y, z: s.z, air: s.air })),
     };
   }

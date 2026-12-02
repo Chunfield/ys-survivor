@@ -4,12 +4,14 @@ import * as THREE from 'three';
 import { Vec3 } from 'cannon-es';
 import { fireBolt, advanceBolts, stickBolt, uprightHit } from '../src/bolts.mjs';
 import { makeBoltFlight, makeBoltPins } from '../src/bolt-view.mjs';
+import { advanceFireballs, castFireball } from '../src/fireballs.mjs';
+import { makeChantView, makeFireballView } from '../src/fireball-view.mjs';
 import { makeCombat } from '../src/combat.mjs';
 import { makePracticePartners } from '../src/practice.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
 import { STEP, STRIKES } from '../src/ring-physics.mjs';
 import { Match } from '../server/match.mjs';
-import { ATTACKS, BOLT_STACK_LIMIT, MAX_HP, WEAPON_KINDS } from '../src/match-rules.mjs';
+import { ATTACKS, BOLT_STACK_LIMIT, FIREBALL, MAX_HP, WEAPON_KINDS } from '../src/match-rules.mjs';
 import { CAMPAIGN } from '../src/campaign.mjs';
 import { RING_DECK, RING_X, RING_Z, GROUND, floorAt, seededRandom } from '../src/world.mjs';
 
@@ -57,7 +59,7 @@ test('the same shot near the edge is survivable on first hit and causes a ring-o
   assert.ok(Math.abs(fourth.peak / first.peak - 1.75) < 0.02);
 });
 
-test('the shovel scoops with its own melee strike and the crossbow itself can be tossed, landed and recovered', () => {
+test('the shovel scoops and the bow can be placed by the feet and immediately recovered', () => {
   const bout = quietRing();
   place(bout.you, RING_X, RING_Z); place(bout.bot, RING_X, RING_Z + 1.18);
   bout.you.inventory.take('shovel');
@@ -70,11 +72,10 @@ test('the shovel scoops with its own melee strike and the crossbow itself can be
   other.you.inventory.take('crossbow');
   other.tick({ ...idle, x: -1, commands: ['discard'] });
   assert.equal(other.you.weapon, 'fist'); assert.equal(other.bolts.length, 0);
-  const [drop] = other.projectiles;
+  const [drop] = other.groundWeapons;
   assert.equal(drop.kind, 'crossbow');
-  for (let i = 0; i < 180; i++) other.tick(idle);
-  assert.ok(drop.landed);
-  place(other.you, drop.body.position.x, drop.body.position.z);
+  assert.equal(other.projectiles.length, 0);
+  assert.ok(Math.hypot(drop.x - other.you.player.x, drop.z - other.you.player.z) < 0.55);
   other.tick({ ...idle, commands: ['pickup'] });
   assert.equal(other.you.weapon, 'crossbow'); assert.equal(other.projectiles.length, 0);
 });
@@ -98,12 +99,12 @@ test('the first obstacle intercepts a swept bolt, including in a step that would
 });
 
 test('each release samples slight spread in both axes while preserving muzzle speed', () => {
-  const feet = { x: 0, y: 0, z: 0 }, heading = 0.64, pitch = Math.atan2(0.55, 15.5);
+  const feet = { x: 0, y: 0, z: 0 }, heading = 0.64, pitch = Math.atan2(0.55, 18);
   const random = seededRandom(47), replay = seededRandom(47), yawOffsets = [], pitchOffsets = [];
   for (let id = 0; id < 100; id++) {
     const bolt = fireBolt(id, 1, feet, heading, [], 1, random);
     assert.deepEqual(bolt, fireBolt(id, 1, feet, heading, [], 1, replay));
-    assert.ok(Math.abs(Math.hypot(bolt.vx, bolt.vy, bolt.vz) - 15.5) < 1e-10);
+    assert.ok(Math.abs(Math.hypot(bolt.vx, bolt.vy, bolt.vz) - 18) < 1e-10);
     yawOffsets.push(Math.atan2(bolt.vx, bolt.vz) - heading);
     pitchOffsets.push(Math.atan2(bolt.vy, Math.hypot(bolt.vx, bolt.vz)) - pitch);
   }
@@ -122,7 +123,8 @@ test('flight curves and slows equally across frame rates and its mesh points alo
   const a = coarse[0], b = fine[0];
   for (const key of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'life']) assert.ok(Math.abs(a[key] - b[key]) < 1e-10, key);
   assert.ok(a.vz < launch.vz && a.vy < 0 && launch.vy > 0);
-  assert.ok(a.y < launch.y + launch.vy * 0.4 - 0.6);
+  const drop = launch.y + launch.vy * 0.4 - a.y;
+  assert.ok(drop > 0.50 && drop < 0.57);
   const scene = new THREE.Scene(), display = makeBoltFlight(scene);
   display(coarse, 0.05); fly(fine, 0.05);
   const mesh = scene.getObjectByName('Flying bolt'), position = new THREE.Vector3(b.x, b.y, b.z);
@@ -146,15 +148,15 @@ test('queued shots preserve the first wind-up and fire at ninety percent of the 
   const timing = ATTACKS.crossbow;
   assert.ok(Math.abs(timing.duration * timing.release - 0.252) < 1e-12);
   assert.equal(STRIKES.crossbow.time, timing.duration);
-  assert.equal(STRIKES.bolt.push, 25 * 1.2); assert.equal(STRIKES.bolt.lift, 6 * 1.2);
+  assert.equal(STRIKES.bolt.push, 25 * 1.32); assert.equal(STRIKES.bolt.lift, 6 * 1.32);
   const game = new Match(seededRandom(17)), slot = game.join();
   game.join(); game.players.get(slot).inventory.take('crossbow');
   const fired = [], dt = 1 / 60;
   for (let frame = 1; frame <= 145; frame++) {
     game.receive(slot, { type: 'input', x: 0, z: 0, commands: ['attack'] });
-    const before = game.nextBolt;
+    const before = game.nextShot;
     game.step(dt);
-    if (game.nextBolt > before) fired.push(frame * dt);
+    if (game.nextShot > before) fired.push(frame * dt);
   }
   assert.equal(fired.length, 3);
   assert.ok(Math.abs(fired[0] - 0.252) < dt);
@@ -176,13 +178,18 @@ test('embedded meshes follow their struck bone, replace the oldest at the stack 
   sync([]); assert.equal(bone.children.length, 0);
 });
 
-test('practice repeated J shots stick to the partner, shove progressively harder and leave the bow equipped', () => {
+function practiceWithPartner() {
   const root = new THREE.Group(), grip = new THREE.Group(), leftPalm = new THREE.Group();
   root.add(grip, leftPalm);
   const scene = new THREE.Scene(), actor = { root, grip, leftPalm, tick(p) { root.position.set(p.x, p.y, p.z); } };
   const partners = makePracticePartners(() => ({ root: new THREE.Group(), height: 1.95, tick() {} }));
   partners.setCount(1);
   const combat = makeCombat(scene, actor, partners), partner = partners.active[0];
+  return { scene, partners, combat, partner };
+}
+
+test('practice repeated J shots stick to the partner, shove progressively harder and leave the bow equipped', () => {
+  const { partners, combat, partner } = practiceWithPartner();
   const bow = combat.weapons.items.find(item => item.kind === 'crossbow');
   assert.ok(combat.weapons.items.some(item => item.kind === 'shovel'));
   const { x, z } = bow.marker.position;
@@ -197,7 +204,7 @@ test('practice repeated J shots stick to the partner, shove progressively harder
     assert.equal(partner.bolts.length, shot + 1);
     assert.equal(combat.weapons.equipped, 'crossbow');
   }
-  assert.equal(strengths[0], 5.4 * 1.2);
+  assert.equal(strengths[0], 5.4 * 1.32);
   assert.equal(strengths[1], strengths[0] * 1.25);
   assert.equal(partner.visual.root.children.filter(m => m.name === 'Embedded bolt').length, 2);
   partners.setCount(0); assert.equal(partner.bolts.length, 0);
@@ -227,17 +234,216 @@ test('match snapshots carry real bolts and stack anchors, then award an arrow ri
     assert.equal(state.players[1].bolts.length, i);
     assert.equal(victim.hp, MAX_HP - i * ATTACKS.crossbow.damage);
   }
-  assert.equal(strengths[0], 5.4 * 1.2);
+  assert.equal(strengths[0], 5.4 * 1.32);
   assert.equal(strengths[1], strengths[0] * 1.25);
   Object.assign(victim.mover.player, { x: 11, y: -2.1, grounded: false });
   step(1); assert.equal(shooter.score, 1); assert.equal(victim.hp, 0);
   step(125); assert.equal(victim.hp, MAX_HP); assert.deepEqual(victim.bolts, []);
 });
 
-test('both weapons have reachable floor spawns with the existing campaign progression', () => {
+test('the heavier weapons unlock on reachable terrain as the campaign progresses', () => {
   for (const [i, stage] of CAMPAIGN.entries()) {
     assert.equal(stage.weapons.some(item => item.kind === 'shovel'), i >= 1);
     assert.equal(stage.weapons.some(item => item.kind === 'crossbow'), i >= 2);
+    assert.equal(stage.weapons.some(item => item.kind === 'spellbook'), i >= 3);
     assert.ok(stage.weapons.every(item => WEAPON_KINDS.includes(item.kind) && Number.isFinite(item.y)));
   }
+});
+
+test('a fireball sweeps its full radius, bursts on the first obstruction and hits only once', () => {
+  const feet = { x: 0, y: 0, z: 0 }, target = { x: 0, y: 0, z: 2.8 };
+  const wall = { x0: 0.18, x1: 1, z0: 1.8, z1: 2, base: 0, y: 2, slopeX: 0, slopeZ: 0 };
+  for (const surfaces of [[wall], []]) {
+    const ball = castFireball(1, 1, feet, 0, [target]), balls = [ball];
+    const scene = new THREE.Scene(), display = makeFireballView(scene);
+    display(balls);
+    const mesh = scene.getObjectByName('Fireball');
+    assert.ok(mesh.children[0].visible);
+    let hits = 0;
+    const trace = (shot, end, radius) => {
+      const fraction = uprightHit(shot, end, target, 1.9, 0.34, radius);
+      return Number.isFinite(fraction) ? { fraction } : null;
+    };
+    const tick = dt => advanceFireballs(balls, dt, surfaces, trace, () => hits++);
+    tick(0.25);
+    assert.ok(ball.burst);
+    if (surfaces.length) assert.ok(Math.abs(ball.z + FIREBALL.radius - wall.z0) < 1e-8);
+    const contact = { x: ball.x, y: ball.y, z: ball.z };
+    display(balls, 0.04);
+    assert.ok(mesh.children[1].visible && !mesh.children[0].visible);
+    assert.deepEqual(mesh.position.toArray(), [contact.x, contact.y, contact.z]);
+    tick(FIREBALL.burstTime);
+    assert.equal(hits, surfaces.length ? 0 : 1);
+    assert.equal(balls.length, 0); display(balls); assert.equal(scene.children.length, 0);
+  }
+});
+
+test('book particles build up on the moving hand and the seal disappears on release or cancellation', () => {
+  const grip = new THREE.Group(), show = makeChantView(grip);
+  show(null);
+  assert.equal(grip.children.length, 0);
+  show(0);
+  const seal = grip.getObjectByName('Spell charge'), coal = seal.children[0];
+  const first = coal.scale.x;
+  grip.position.set(3, 1, -2); show(0.99);
+  const end = coal.getWorldPosition(new THREE.Vector3());
+  assert.ok(coal.scale.x > first * 4 && end.y > 1.3);
+  show(null); assert.equal(seal.visible, false);
+  show(0); assert.ok(seal.visible && coal.scale.x === first && grip.children.length === 1);
+});
+
+test('a short press, an interrupted chant or an airborne press cannot produce a practice fireball', () => {
+  const { combat, scene } = practiceWithPartner(), held = { ...idle, attackHeld: true };
+  const drop = combat.weapons.items.find(item => item.kind === 'spellbook').marker.position;
+  Object.assign(combat.player, { x: drop.x, y: GROUND, z: drop.z });
+  combat.act('pickup', idle);
+  combat.act('attack', idle); assert.equal(combat.charge, null);
+  combat.player.grounded = false;
+  combat.act('attack', held); assert.equal(combat.charge, null);
+  combat.player.grounded = true;
+  combat.act('attack', held);
+  combat.act('dash', held); combat.act('jump', held);
+  for (let i = 0; i < 148; i++) combat.step({ ...held, x: 1 }, 1 / 60);
+  assert.ok(combat.charge > 0.98 && combat.player.grounded);
+  assert.deepEqual([combat.player.x, combat.player.z], [drop.x, drop.z]);
+  combat.act('attackUp', idle);
+  combat.step(idle, 1 / 60);
+  assert.equal(combat.charge, null); assert.equal(combat.busy, false);
+  assert.equal(scene.getObjectByName('Fireball'), undefined);
+  combat.act('attack', held); combat.step(held, 0.1);
+  combat.shove(1, 0, 0.5);
+  assert.equal(combat.charge, null);
+});
+
+test('the practice book can be picked up, cast repeatedly and put down without firing', () => {
+  const { scene, partners, combat, partner } = practiceWithPartner();
+  const book = combat.weapons.items.find(item => item.kind === 'spellbook');
+  const { x, z } = book.marker.position;
+  Object.assign(combat.player, { x, y: GROUND, z });
+  combat.act('pickup', idle);
+  const strengths = [], shove = partner.mover.shove;
+  partner.mover.shove = (dx, dz, strength) => { strengths.push(strength); shove(dx, dz, strength); };
+  for (let shot = 0; shot < 2; shot++) {
+    Object.assign(partner.player, { x, y: GROUND, z: z + 2, vy: 0, grounded: true });
+    const held = { ...idle, attackHeld: true };
+    combat.act('attack', held);
+    for (let i = 0; i < 149; i++) {
+      combat.step({ ...held, x: 1 }, 1 / 60);
+      assert.equal(scene.getObjectByName('Fireball'), undefined);
+    }
+    assert.ok(combat.charge > 0.99);
+    assert.deepEqual([combat.player.x, combat.player.z], [x, z]);
+    combat.step(held, 1 / 60);
+    assert.ok(scene.getObjectByName('Fireball'));
+    for (let i = 0; i < 180; i++) combat.step(held, 1 / 60);
+    combat.act('attackUp', idle);
+    assert.equal(strengths[shot], FIREBALL.shove);
+    assert.equal(partner.player.vy, FIREBALL.lift);
+    assert.equal(combat.weapons.equipped, 'spellbook');
+    partners.step(combat.player, () => {}, 1 / 60);
+    assert.ok(partner.player.y > GROUND && partner.player.z > z + 2);
+  }
+  assert.equal(strengths.length, 2);
+  assert.equal(partner.bolts.length, 0);
+  combat.act('discard', idle);
+  assert.equal(book.state, 'ground'); assert.equal(combat.weapons.equipped, 'fist');
+  assert.equal(scene.getObjectByName('Fireball'), undefined);
+});
+
+test('one spellbook hit can ring out an opponent and campaign AI selects the book at range', () => {
+  const bout = quietRing(), x = RING_DECK.x0 + 1.4;
+  place(bout.you, x + 4, RING_Z); place(bout.bot, x, RING_Z);
+  bout.you.inventory.take('spellbook');
+  const held = { ...idle, attackHeld: true };
+  bout.tick({ ...held, facing: -Math.PI / 2, commands: ['attack'] });
+  for (let i = 1; i < 224; i++) bout.tick({ ...held, x: 1, z: 1, commands: i === 60 ? ['jump', 'dash'] : [] });
+  assert.ok(bout.you.chanting); assert.equal(bout.fireballs.length, 0);
+  assert.ok(Math.hypot(bout.you.player.x - x - 4, bout.you.player.z - RING_Z) < 0.12);
+  bout.tick(held); assert.equal(bout.fireballs.length, 1);
+  for (let i = 0; i < 220; i++) bout.tick(idle);
+  assert.equal(bout.hits.filter(hit => hit.kind === 'fireball').length, 1);
+  assert.equal(bout.winner, 'you');
+  assert.equal(bout.bot.bolts.length, 0); assert.equal(bout.you.weapon, 'spellbook');
+  const ai = new RingBout(seededRandom(7), 1, CAMPAIGN[3]);
+  for (const bot of ai.bots.slice(1)) bot.brain.think = () => idle;
+  while (ai.phase === 'ready') ai.tick(idle);
+  place(ai.bot, RING_X, RING_Z); place(ai.you, RING_X + 4, RING_Z);
+  ai.bot.inventory.take('spellbook'); ai.brain.wait = 0;
+  for (let i = 0; i < 224; i++) { ai.tick(idle); assert.ok(ai.bot.chanting); }
+  assert.equal(ai.fireballs.length, 0);
+  ai.tick(idle); assert.equal(ai.fireballs[0].owner, ai.bot);
+});
+
+test('online fireballs synchronize flight and impact, then credit the caster for the fall', () => {
+  const game = new Match(seededRandom(4)), a = game.join(), b = game.join();
+  const caster = game.players.get(a), target = game.players.get(b);
+  const step = n => { for (let i = 0; i < n; i++) game.step(1 / 60); };
+  const act = cmd => game.receive(a, { type: 'input', x: 0, z: 0, commands: [cmd] });
+  step(61);
+  const book = [...game.items.values()].find(item => item.kind === 'spellbook');
+  Object.assign(caster.mover.player, { x: book.x, y: GROUND, z: book.z });
+  act('pickup'); step(1);
+  Object.assign(caster.mover.player, { x: -1.8, y: GROUND, z: 3 });
+  Object.assign(target.mover.player, { x: 2.3, y: GROUND, z: 3 });
+  caster.heading = Math.PI / 2;
+  for (let frame = 0; frame < 149; frame++) {
+    if (frame % 6 === 0) game.receive(a, { type: 'input', x: 0, z: 0, attackHeld: true, commands: frame ? [] : ['attack'] });
+    step(1);
+  }
+  assert.equal(game.snapshot().fireballs.length, 0);
+  step(1);
+  const flying = game.snapshot().fireballs[0];
+  assert.ok(flying.vx > 0 && !flying.burst);
+  step(22);
+  const burst = game.snapshot().fireballs[0];
+  assert.ok(burst.burst && burst.id === flying.id);
+  assert.equal(target.hp, MAX_HP - ATTACKS.spellbook.damage);
+  assert.ok(target.mover.player.y > GROUND && target.mover.player.x > 2.3);
+  assert.equal(caster.hp, MAX_HP); assert.equal(caster.inventory.weapon, 'spellbook');
+  step(100); assert.equal(caster.score, 1); assert.equal(target.hp, 0);
+  assert.equal(game.snapshot().fireballs.length, 0);
+});
+
+test('crossbows keep a running stride and use the new facing when releasing in all three modes', () => {
+  const { combat, scene, partner } = practiceWithPartner();
+  const bow = combat.weapons.items.find(item => item.kind === 'crossbow');
+  Object.assign(combat.player, { x: bow.marker.position.x, y: GROUND, z: bow.marker.position.z });
+  combat.act('pickup', idle);
+  Object.assign(combat.player, { x: -2.6, z: 1.7 });
+  Object.assign(partner.player, { x: 8, z: -3 });
+  const right = { ...idle, x: 1 }, down = { ...idle, z: 1 };
+  for (let i = 0; i < 12; i++) combat.step(right, 1 / 60);
+  const before = combat.player.x, speed = combat.player.vx;
+  combat.act('attack', right);
+  for (let i = 0; i < 8; i++) combat.step(right, 1 / 60);
+  assert.ok(speed > 4.9 && Math.abs(combat.player.x - before - speed * 8 / 60) < 1e-6);
+  for (let i = 0; i < 8; i++) combat.step(down, 1 / 60);
+  const arrow = scene.getObjectByName('Flying bolt');
+  assert.ok(new THREE.Vector3(0, 0, 1).applyQuaternion(arrow.quaternion).z > 0.98);
+  assert.ok(combat.player.vz > 4.6);
+
+  const game = new Match(seededRandom(12)), slot = game.join();
+  game.join();
+  const shooter = game.players.get(slot);
+  shooter.inventory.take('crossbow'); Object.assign(shooter.mover.player, { x: -2.6, z: 1.7 });
+  const advance = (intent, commands = []) => {
+    game.receive(slot, { ...intent, type: 'input', commands }); game.step(1 / 60);
+  };
+  for (let i = 0; i < 12; i++) advance(right);
+  const run = shooter.mover.player.x;
+  for (let i = 0; i < 8; i++) advance(right, i ? [] : ['attack']);
+  assert.ok(Math.abs(shooter.mover.player.x - run - speed * 8 / 60) < 1e-6);
+  for (let i = 0; i < 8; i++) advance(down);
+  assert.ok(game.bolts[0].vz > 17 && shooter.mover.player.vz > 4.6);
+
+  const ring = quietRing(), fighter = ring.you;
+  fighter.inventory.take('crossbow');
+  for (let i = 0; i < 25; i++) ring.tick(right);
+  const start = fighter.core.position.clone();
+  for (let i = 0; i < 23; i++) {
+    const direction = i < 6 ? right : down;
+    ring.tick({ ...direction, commands: i ? [] : ['attack'] });
+  }
+  assert.ok(ring.bolts[0].vz > 17);
+  assert.ok(Math.hypot(fighter.player.x - start.x, fighter.player.z - start.z) > 0.32);
 });

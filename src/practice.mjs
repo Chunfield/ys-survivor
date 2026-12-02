@@ -1,7 +1,7 @@
 import { makeMover } from './motion.mjs';
 import { stickBolt, uprightAnchor } from './bolts.mjs';
 import { makeBoltPins } from './bolt-view.mjs';
-import { ATTACKS, BOLT_SHOVE } from './match-rules.mjs';
+import { ATTACKS, BOLT_SHOVE, FIREBALL } from './match-rules.mjs';
 import { GROUND, PRACTICE_SURFACES, SPARRING_PADS, TARGET, floorAt, practiceCount, touchesTarget } from './world.mjs';
 
 const starts = [[2.6, -2.7], [-6.9, -0.75], [2.8, 2.8], [-2.0, -4.7], [-7.8, 2.9]];
@@ -72,6 +72,12 @@ export function makePracticePartners(createPartner) {
     partner.mover.shove(bolt.vx, bolt.vz, BOLT_SHOVE * scale);
     partner.pins(partner.bolts);
   }
+  function blast(partner, ball) {
+    partner.attack = null; partner.stagger = 0.7;
+    partner.mover.shove(ball.vx, ball.vz, FIREBALL.shove);
+    partner.player.grounded = false;
+    partner.player.vy = Math.max(partner.player.vy, FIREBALL.lift);
+  }
   function step(target, shove, dt) {
     for (let i = 0; i < active.length; i++) {
       const partner = active[i], p = partner.player;
@@ -112,5 +118,5 @@ export function makePracticePartners(createPartner) {
       partner.visual.tick(p, p.y, partner.heading, travel, dt, 'fist', partner.attack);
     }
   }
-  return { active, setCount, step, hit, pin };
+  return { active, setCount, step, hit, pin, blast };
 }

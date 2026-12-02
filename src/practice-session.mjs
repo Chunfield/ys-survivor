@@ -3,34 +3,28 @@ import { readUnlockedSlots } from './campaign.mjs';
 import { makeCombat } from './combat.mjs';
 import { makePracticePartners } from './practice.mjs';
 import { WEAPONS } from './weapons.mjs';
-import { makeWeaponBelt } from './weapon-belt.mjs';
+import { groundPickupLabel, makePickupPrompt, makeWeaponBelt, showAttackAction } from './weapon-belt.mjs';
 import { GROUND, SPARRING_PADS, TARGET } from './world.mjs';
 
 function makeHud(hud, combat) {
   const { weapons } = combat;
   const updateBelt = makeWeaponBelt(hud);
-  const attack = hud.querySelector('#attack'), pickup = hud.querySelector('#pickup');
-  const attackLabel = attack.querySelector('.label'), pickupLabel = pickup.querySelector('.label');
-  let lastNear, lastEquipped, lastBusy;
+  const attack = hud.querySelector('#attack'), attackLabel = attack.querySelector('.label');
+  const showPickup = makePickupPrompt(hud.querySelector('#pickup'));
+  let lastNear;
   return (atDummy, count) => {
     const busy = combat.busy, near = !busy && !atDummy && weapons.nearest(combat.player);
     const full = weapons.inventory.full;
-    const nearKey = atDummy ? 'dummy' + count : near ? near.id + ':' + full : '';
-    if (nearKey !== lastNear) {
-      pickup.hidden = !atDummy && !near;
-      pickup.disabled = !atDummy && full;
-      if (atDummy) pickupLabel.textContent = count ? '调整陪练' : '添加陪练';
-      else if (near) pickupLabel.textContent = full ? '武器栏已满' : '拾取' + WEAPONS[near.kind].name;
-      weapons.highlight(near);
-      lastNear = nearKey;
-    }
     const equipped = weapons.equipped;
+    const tap = atDummy ? (count ? '调整陪练' : '添加陪练') : near ? groundPickupLabel(near.kind, full, equipped) : '';
+    showPickup(tap, !busy && equipped !== 'fist' ? WEAPONS[equipped].name : '', atDummy || !full || equipped !== 'fist');
+    if (near !== lastNear) {
+      weapons.highlight(near);
+      lastNear = near;
+    }
     updateBelt(weapons.inventory, busy);
-    if (equipped === lastEquipped && busy === lastBusy) return;
     attack.classList.toggle('striking', busy);
-    attackLabel.textContent = WEAPONS[equipped].action;
-    lastEquipped = equipped;
-    lastBusy = busy;
+    showAttackAction(attack, attackLabel, WEAPONS[equipped].action, combat.charge);
   };
 }
 
@@ -97,7 +91,7 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
       'px,' + Math.round((1 - screen.y) * height / 2) + 'px) translate(-50%,-100%)';
   }
   setCount(0);
-  hud.querySelector('.movement').textContent = '靠近假人按 E 设置陪练';
+  hud.querySelector('.movement').textContent = '靠近假人点按 E 设置陪练';
   byId('resident-label').hidden = true;
   byId('map').setAttribute('aria-label', '练习场。箭头是 YS，彩色圆点是陪练，黄色圆点是地上的武器。');
   return {

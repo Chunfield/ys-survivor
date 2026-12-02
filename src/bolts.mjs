@@ -1,7 +1,7 @@
 import { BOLT_STACK_BONUS, BOLT_STACK_LIMIT } from './match-rules.mjs';
-import { topAt, targetEntry } from './world.mjs';
+import { firstTerrainEntry, targetEntry } from './world.mjs';
 
-const SPEED = 15.5, GRAVITY = 9.8, DRAG = 0.14;
+const SPEED = 18, GRAVITY = 6.8, DRAG = 0.14;
 const MAX_STEP = 1 / 90;
 const YAW_SPREAD = 1.8 * Math.PI / 180, PITCH_SPREAD = Math.PI / 180;
 
@@ -37,20 +37,6 @@ export function sampleBolt(bolt, dt, out) {
   return out;
 }
 
-function terrainEntry(a, b, s) {
-  let enter = 0, leave = 1;
-  function inside(start, end) {
-    if (start < 0 && end < 0) return false;
-    if (start < 0) enter = Math.max(enter, start / (start - end));
-    if (end < 0) leave = Math.min(leave, start / (start - end));
-    return enter <= leave;
-  }
-  return inside(a.x - s.x0, b.x - s.x0) && inside(s.x1 - a.x, s.x1 - b.x) &&
-    inside(a.z - s.z0, b.z - s.z0) && inside(s.z1 - a.z, s.z1 - b.z) &&
-    inside(a.y - s.base, b.y - s.base) && inside(topAt(s, a.x, a.z) - a.y, topAt(s, b.x, b.z) - b.y)
-    ? enter : Infinity;
-}
-
 // Sweep short chords of the arc so a long frame cannot cut through a ledge or a fighter.
 export function advanceBolts(bolts, dt, surfaces, trace, onHit) {
   const end = {};
@@ -60,8 +46,7 @@ export function advanceBolts(bolts, dt, surfaces, trace, onHit) {
     let stopped = false;
     for (let slice = 0; slice < slices; slice++) {
       sampleBolt(bolt, step, end);
-      let wall = Infinity;
-      for (const surface of surfaces) wall = Math.min(wall, terrainEntry(bolt, end, surface));
+      const wall = firstTerrainEntry(bolt, end, surfaces);
       const hit = trace(bolt, end);
       if (hit && hit.fraction < wall) {
         sampleBolt(bolt, step * hit.fraction, bolt);
@@ -78,8 +63,8 @@ export function advanceBolts(bolts, dt, surfaces, trace, onHit) {
   }
 }
 
-export function uprightHit(bolt, end, feet, height = 1.9, radius = 0.34) {
-  return targetEntry(bolt, end, 0.045, { x: feet.x, z: feet.z, radius, height }, feet.y);
+export function uprightHit(shot, end, feet, height = 1.9, radius = 0.34, shotRadius = 0.045) {
+  return targetEntry(shot, end, shotRadius, { x: feet.x, z: feet.z, radius, height }, feet.y);
 }
 
 export function uprightAnchor(bolt, point, feet, heading) {

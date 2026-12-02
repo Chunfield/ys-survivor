@@ -115,10 +115,10 @@ export function makePracticeTarget(scene) {
   }
   let age = 1, xDirection = 0, zDirection = 0;
   return {
-    hit(dx, dz) {
+    hit(dx, dz, strength = 1) {
       const length = Math.hypot(dx, dz) || 1;
-      xDirection = dx / length;
-      zDirection = dz / length;
+      xDirection = strength * dx / length;
+      zDirection = strength * dz / length;
       age = 0;
     },
     tick(dt) {

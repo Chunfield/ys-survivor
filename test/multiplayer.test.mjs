@@ -9,6 +9,49 @@ import { MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
 const step = (game, frames) => { for (let i = 0; i < frames; i++) game.step(1 / 60); };
 const input = (game, slot, commands, x = 0, z = 0) => game.receive(slot, { type: 'input', x, z, commands });
 
+test('a full online loadout exchanges the selected slot and leaves its old weapon for another player', () => {
+  const game = new Match(() => 0.5), a = game.join('000', 3), b = game.join();
+  const one = game.players.get(a), two = game.players.get(b);
+  const book = [...game.items.values()].find(item => item.kind === 'spellbook');
+  for (const kind of ['branch', 'stone', 'shovel']) one.inventory.take(kind);
+  one.inventory.select('slot2');
+  Object.assign(one.mover.player, { x: book.x, z: book.z });
+  const stock = game.items.size;
+  assert.equal(game.snapshot().players[0].pickup, 'spellbook');
+  input(game, a, ['pickup']); step(game, 1);
+  assert.deepEqual(one.inventory.slots, ['branch', 'spellbook', 'shovel']);
+  assert.equal(one.inventory.selected, 1);
+  const old = [...game.items.values()].find(item => item.x === book.x && item.z === book.z);
+  assert.ok(old.kind === 'stone' && !old.air);
+  assert.equal(game.items.has(book.id), false); assert.equal(game.items.size, stock);
+  input(game, a, ['slot2', 'pickup']); step(game, 1);
+  assert.equal(one.inventory.selected, -1); assert.equal(game.items.size, stock);
+  Object.assign(one.mover.player, { x: -3, z: 2 });
+  Object.assign(two.mover.player, { x: old.x, z: old.z });
+  input(game, b, ['pickup']); step(game, 1);
+  assert.equal(two.inventory.weapon, 'stone');
+  assert.equal(game.items.size, stock - 1);
+});
+
+test('the server roots an active caster and cancels on key release, damage or lost input', () => {
+  const game = new Match(() => 1), a = game.join(), b = game.join();
+  const caster = game.players.get(a), target = game.players.get(b);
+  caster.inventory.take('spellbook');
+  step(game, 61);
+  const send = (commands, held, x = 0) => game.receive(a, { type: 'input', commands, x, z: 0, attackHeld: held });
+  const start = caster.mover.player.x;
+  send(['attack'], true, 1); step(game, 10);
+  send(['jump', 'dash'], true, -1); step(game, 10);
+  assert.ok(caster.attack.age > 0.3 && caster.mover.player.grounded);
+  assert.equal(caster.mover.player.x, start);
+  send(['attackUp'], false); step(game, 1); assert.equal(caster.attack, null);
+  send(['attack'], true); step(game, 1);
+  game.damage(caster, target, 1, 0, 1, 0); assert.equal(caster.attack, null);
+  send(['attack'], true); step(game, 1); assert.ok(caster.attack);
+  step(game, 23); assert.equal(caster.attack, null);
+  assert.equal(game.nextShot, 1); assert.equal(game.fireballs.length, 0);
+});
+
 test('a duel scores a knockout once, respawns the opponent and starts a fresh round at five points', () => {
   const game = new Match();
   const a = game.join(), b = game.join();
@@ -145,27 +188,38 @@ test('six WebSocket clients share motion, damage and score; a seventh is decline
   assert.equal(get(restored, 1).score, 1);
 });
 
-test('the server synchronizes a thrown branch hit, the forced drop and a contested pickup without duplication', () => {
+test('the server places voluntary drops at the feet, resolves contested pickups and still disarms on hits', () => {
   const game = new Match(() => 0), a = game.join(), b = game.join('000', 2);
+  const stock = game.items.size;
   step(game, 61);
   input(game, a, ['pickup']); input(game, b, ['pickup']); step(game, 1);
   const attacker = game.players.get(a), victim = game.players.get(b);
   assert.equal(attacker.inventory.weapon, 'branch');
   assert.equal(victim.inventory.weapon, 'stone');
-  const extra = [...game.items.values()].find(item => item.kind === 'branch');
-  Object.assign(extra, { x: victim.mover.player.x, z: victim.mover.player.z });
-  input(game, b, ['pickup']); step(game, 1);
+  for (const item of game.items.values()) Object.assign(item, { x: -4, z: 3 });
   const originals = new Set(game.items.keys());
   input(game, a, ['discard'], 1, 0); step(game, 1);
+  const [drop] = [...game.items.values()].filter(item => !originals.has(item.id));
+  assert.ok(drop.kind === 'branch' && !drop.air && !drop.damaging);
+  const { x, z } = attacker.mover.player;
+  assert.ok(Math.hypot(x - drop.x, z - drop.z) < 0.55);
   input(game, a, []);
-  step(game, 120);
-  assert.equal(victim.hp, MAX_HP - 22);
-  assert.deepEqual(game.snapshot().players.map(p => p.slots), [[null], ['stone', null]]);
-  const drops = [...game.items.values()].filter(item => !originals.has(item.id));
-  assert.deepEqual(drops.map(item => [item.kind, item.air, item.damaging]), [['branch', false, true], ['branch', false, false]]);
-  for (const p of [attacker, victim]) Object.assign(p.mover.player, { x: drops[0].x, z: drops[0].z });
+  step(game, 30);
+  assert.equal(victim.hp, MAX_HP);
+  assert.equal(attacker.inventory.lastDisarm, null);
+  for (const p of [attacker, victim]) Object.assign(p.mover.player, { x: drop.x, z: drop.z });
   input(game, a, ['pickup']); input(game, b, ['pickup']); step(game, 1);
-  assert.equal(game.items.has(drops[0].id), false);
+  assert.equal(game.items.has(drop.id), false);
+  assert.deepEqual(game.snapshot().players.map(p => p.slots), [['branch'], ['stone', null]]);
+  Object.assign(attacker.mover.player, { x: 0, z: 2 }); Object.assign(victim.mover.player, { x: 1.1, z: 2 });
+  attacker.heading = Math.PI / 2;
+  input(game, a, ['attack']); step(game, 12);
+  const forced = [...game.items.values()].find(item => !originals.has(item.id));
+  assert.ok(forced.kind === 'stone' && forced.air && !forced.damaging);
+  assert.equal(victim.inventory.lastDisarm.kind, 'stone');
+  assert.equal(victim.hp, MAX_HP - 34);
+  step(game, 110);
+  assert.equal(forced.air, false);
   const inventory = [...attacker.inventory.slots, ...victim.inventory.slots].filter(Boolean);
-  assert.equal(inventory.length + game.items.size, 6);
+  assert.equal(inventory.length + game.items.size, stock);
 });
