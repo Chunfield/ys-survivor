@@ -1,0 +1,221 @@
+#solo-area-link {
+  color: #ecd8af;
+  padding: 7px 0 7px 10px;
+  border-left: 1px solid #82948b;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+#bout-hud {
+  position: absolute;
+  top: var(--top);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  text-align: center;
+  color: #fff0cd;
+  background: #263e40ef;
+  border: 1px solid #c6b788;
+  border-top: 3px solid #deba77;
+  border-radius: 4px;
+  min-width: 162px;
+  padding: 6px 17px 8px;
+  box-shadow: 0 3px 12px #203d3d33;
+}
+.bout-vs {
+  font:
+    700 13px/1.25 'Barlow',
+    'PingFang SC',
+    sans-serif;
+  letter-spacing: 0.08em;
+}
+.bout-vs i {
+  font:
+    italic 700 11px/1 'Barlow',
+    sans-serif;
+  color: #efbd80;
+  margin: 0 7px;
+}
+#bout-status {
+  font-size: 12px;
+  margin-top: 4px;
+  font-weight: 550;
+  color: #d9d6bf;
+}
+#bout-status.edge,
+#bot-label.winding {
+  color: #ffe3a6;
+  background: #7a443b;
+}
+#bot-label {
+  border-left: 3px solid #ee9976;
+}
+#ring-heavy {
+  border-color: #dfb37b;
+  background: #735440;
+}
+#bout-result {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: min(310px, 82vw);
+  padding: 19px 21px 21px;
+  background: #203b3df7;
+  border: 1px solid #cdbe91;
+  border-top: 4px solid #eaba72;
+  border-radius: 5px;
+  color: #fff0cf;
+  text-align: center;
+  pointer-events: auto;
+  box-shadow: 0 14px 48px #142b3159;
+}
+#bout-verdict {
+  margin: 0 0 4px;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: #e8bc7c;
+}
+#bout-outcome {
+  margin: 0 0 17px;
+  font-size: 24px;
+  line-height: 1.3;
+}
+#bout-result button,
+#bout-result a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 14px;
+  min-height: 37px;
+  border: 1px solid #aab5a6;
+  border-radius: 3px;
+  font-size: 13px;
+  text-decoration: none;
+  font-weight: 650;
+}
+#bout-result button {
+  background: #edc784;
+  color: #293e3c;
+  border-color: #edc784;
+  margin-right: 5px;
+}
+#bout-result a {
+  color: #f1e7cc;
+}
+@media (max-width: 780px) {
+  #bout-hud {
+    left: var(--left);
+    top: calc(var(--top) + 73px);
+    transform: none;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 8px;
+    border-top-width: 1px;
+  }
+  #bout-status {
+    margin: 0;
+  }
+}
+@media (max-width: 540px) {
+  #play-header:has(#solo-area-link:not([hidden])) {
+    gap: 6px;
+    padding: 7px;
+  }
+  #play-header:has(#solo-area-link:not([hidden])) h1 {
+    font-size: 16px;
+  }
+  #solo-area-link {
+    padding-left: 6px;
+    font-size: 11px;
+  }
+  #bout-hud {
+    top: calc(var(--top) + 57px);
+  }
+}
+@media (max-width: 370px) {
+  #play-header:has(#solo-area-link:not([hidden])) .home-link {
+    font-size: 11px;
+    padding: 4px;
+  }
+  .map-wrap {
+    width: 68px;
+  }
+}
+#energy-readout {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 3px 8px;
+  border-top: 1px solid #a4baa35e;
+  margin-top: 5px;
+  padding-top: 5px;
+  color: #d4f39c;
+  font-size: 12px;
+  line-height: 1.3;
+}
+#energy-readout.powered {
+  color: #ffdc76;
+}
+#energy-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#energy-meter {
+  display: block;
+  grid-column: 1/-1;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #53675d;
+  accent-color: #b7df68;
+}
+#energy-meter::-webkit-progress-bar {
+  background: #53675d;
+}
+#energy-meter::-webkit-progress-value {
+  background: #b7df68;
+}
+.powered #energy-meter::-webkit-progress-value {
+  background: #f3cc60;
+}
+#chair-action {
+  background: #355f61;
+  border-color: #9cd1c4;
+  color: #eff8df;
+}
+#dash-action.mounted {
+  border-color: #a9dacd;
+  background: linear-gradient(90deg, #54867a var(--charge, 0%), #304d4d var(--charge, 0%));
+}
+#attack,
+#dash-action {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+@media (max-width: 780px) {
+  #bout-hud:has(#energy-readout:not([hidden])) {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 2px 7px;
+  }
+  #energy-readout {
+    grid-column: 1/-1;
+    margin-top: 2px;
+    padding-top: 3px;
+  }
+}
+@media (max-height: 470px) {
+  .controls:has(#chair-action:not([hidden])) {
+    gap: 3px;
+  }
+  .controls:has(#chair-action:not([hidden])) .action {
+    min-height: 32px;
+  }
+}

@@ -1,0 +1,419 @@
+import { Body, Box, ConeTwistConstraint, Quaternion, Sphere, Vec3, World } from 'cannon-es';
+import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD } from './world.mjs';
+import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
+
+export const STEP = 1 / 90;
+export const FLOOR_GROUP = 1,
+  PLAYER_GROUP = 2,
+  BOT_GROUP = 4,
+  ROCK_GROUP = 8,
+  CHAIR_GROUP = 16;
+export const STRIKES = {
+  fist: { time: 0.35, from: 0.3, to: 0.72, push: 32, lift: 5, stagger: 0.2, feedback: 0.35 },
+  heavy: { time: 0.82, from: 0.44, to: 0.69, push: 75, lift: 24, stagger: 0.88, feedback: 1.0 },
+  branch: { time: 0.59, from: 0.32, to: 0.77, push: 51, lift: 12, stagger: 0.52, feedback: 0.7 },
+  stone: { time: 0.53, from: 0.51, to: 0.51, push: 26, lift: 5, stagger: 0.34, feedback: 0.5 },
+  ram: { push: 68, lift: 16, stagger: 0.78, feedback: 1 },
+};
+
+// Centres and joint anchors are measured from the soles of the photo doll in metres.
+// The same bind points drive the rendered skin, held objects, and contact shapes.
+export const LIMBS = [
+  { id: 'trunk', center: [0, 0.88, 0], mass: 6.2, radius: 0.35 },
+  { id: 'head', center: [0, 1.64, 0], joint: [0, 1.37, 0], mass: 1.15, radius: 0.3, cone: 0.72 },
+  ...[-1, 1].map((side) => ({
+    id: side < 0 ? 'rightArm' : 'leftArm',
+    side,
+    center: [side * 0.32, 1.065, 0.012],
+    joint: [side * 0.215, 1.31, 0],
+    mass: 0.5,
+    radius: 0.19,
+    cone: 2.25,
+  })),
+  ...[-1, 1].map((side) => ({
+    id: side < 0 ? 'rightLeg' : 'leftLeg',
+    side,
+    center: [side * 0.165, 0.39, 0],
+    joint: [side * 0.125, 0.72, 0],
+    mass: 0.86,
+    radius: 0.22,
+    cone: 1.55,
+  })),
+];
+const UP = new Vec3(0, 1, 0);
+const desired = new Quaternion(),
+  local = new Quaternion(),
+  inv = new Quaternion(),
+  error = new Quaternion();
+const offset = new Vec3(),
+  velocity = new Vec3(),
+  driveForce = new Vec3();
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const smooth = (a, b, t) => {
+  const n = clamp((t - a) / (b - a), 0, 1);
+  return n * n * (3 - 2 * n);
+};
+
+export function makeRingWorld() {
+  const world = new World({ gravity: new Vec3(0, -18, 0) });
+  world.solver.iterations = 16;
+  // Cannon caps each friction equation in impulse units at this fixed step.
+  world.frictionGravity = world.gravity.scale(STEP);
+  world.defaultContactMaterial.friction = 0.52;
+  world.defaultContactMaterial.restitution = 0.035;
+  const halfX = (RING_DECK.x1 - RING_DECK.x0) / 2,
+    halfZ = (RING_DECK.z1 - RING_DECK.z0) / 2;
+  const halfY = (RING_DECK.y - RING_DECK.base) / 2;
+  const deck = new Body({
+    mass: 0,
+    shape: new Box(new Vec3(halfX, halfY, halfZ)),
+    position: new Vec3(RING_X, RING_DECK.y - halfY, RING_Z),
+    collisionFilterGroup: FLOOR_GROUP,
+  });
+  for (const tier of BOUT_SURFACES.slice(1)) {
+    const center = new Vec3((tier.x0 + tier.x1) / 2, (tier.y + tier.base) / 2, (tier.z0 + tier.z1) / 2);
+    deck.addShape(
+      new Box(new Vec3((tier.x1 - tier.x0) / 2, (tier.y - tier.base) / 2, (tier.z1 - tier.z0) / 2)),
+      center.vsub(deck.position),
+    );
+  }
+  world.addBody(deck);
+  return { world, deck };
+}
+
+// A damped angular spring tracks a pose. Weakening the springs releases the joints
+// to the constraint solver while gravity, friction and impacts still act on them.
+function poseMuscle(body, target, stiffness, damping) {
+  body.quaternion.conjugate(inv);
+  target.mult(inv, error);
+  const k = (error.w < 0 ? -2 : 2) * stiffness;
+  const w = body.angularVelocity,
+    t = body.torque;
+  t.x += k * error.x - damping * w.x;
+  t.y += k * error.y - damping * w.y;
+  t.z += k * error.z - damping * w.z;
+}
+
+export class Puppet {
+  constructor(world, side) {
+    this.group = side < 0 ? PLAYER_GROUP : BOT_GROUP;
+    this.heading = Math.atan2(-side * RING_PAD.x, -side * RING_PAD.z);
+    this.parts = {};
+    this.stagger = this.dash = this.cooldown = this.phase = 0;
+    this.grounded = true;
+    this.weapon = 'fist';
+    this.stones = 3;
+    this.attack = null;
+    this.seated = false;
+    this.hasDrink = this.drinking = false;
+    this.sipTime = this.boostLeft = this.jumpLock = 0;
+    this.nextLeft = false;
+    this.attackHand = 'rightArm';
+    this.player = { x: 0, y: RING_DECK.y, z: RING_Z };
+    this.lastHand = new Vec3();
+    this.lastTip = new Vec3();
+    this.hand = new Vec3();
+    this.tip = new Vec3();
+    this.shaft = new Vec3();
+    const start = new Vec3(RING_X + side * RING_PAD.x, RING_DECK.y + 0.015, RING_Z + side * RING_PAD.z);
+    const facing = new Quaternion().setFromAxisAngle(UP, this.heading);
+    for (const part of LIMBS) {
+      const body = new Body({
+        mass: part.mass,
+        angularDamping: 0.17,
+        linearDamping: 0.035,
+        collisionFilterGroup: this.group,
+        collisionFilterMask: FLOOR_GROUP | (side < 0 ? BOT_GROUP : PLAYER_GROUP) | ROCK_GROUP | CHAIR_GROUP,
+      });
+      body.quaternion.copy(facing);
+      facing.vmult(new Vec3(...part.center), body.position);
+      body.position.vadd(start, body.position);
+      body.previousPosition.copy(body.position);
+      body.previousQuaternion.copy(body.quaternion);
+      if (part.id === 'trunk') {
+        body.addShape(new Box(new Vec3(0.245, 0.37, 0.18)), new Vec3(0, 0.1, 0));
+        body.addShape(new Sphere(0.25), new Vec3(0, -0.63, 0));
+        this.core = body;
+      } else if (part.id === 'head') body.addShape(new Sphere(part.radius));
+      else {
+        const leg = part.id.endsWith('Leg'),
+          radius = leg ? 0.105 : 0.1,
+          half = leg ? 0.24 : 0.15;
+        body.addShape(new Box(new Vec3(radius, half, radius)));
+        body.addShape(new Sphere(radius), new Vec3(0, -half, 0.025));
+      }
+      world.addBody(body);
+      this.parts[part.id] = body;
+      if (!part.joint) continue;
+      const anchor = new Vec3(...part.joint);
+      const axis = new Vec3(0, part.id === 'head' ? 1 : -1, 0);
+      const joint = new ConeTwistConstraint(this.core, body, {
+        pivotA: anchor.vsub(new Vec3(...LIMBS[0].center)),
+        pivotB: anchor.vsub(new Vec3(...part.center)),
+        axisA: axis,
+        axisB: axis,
+        angle: part.cone,
+        twistAngle: 0.78,
+        maxForce: 1600,
+        collideConnected: false,
+      });
+      world.addConstraint(joint);
+    }
+    this.readPose();
+  }
+
+  readPose() {
+    const p = this.core.position;
+    this.player.x = p.x;
+    this.player.y = p.y - LIMBS[0].center[1];
+    this.player.z = p.z;
+    this.core.quaternion.vmult(UP, offset);
+    this.upright = offset.y;
+    const left = this.attackHand === 'leftArm';
+    const arm = this.parts[this.attackHand];
+    arm.pointToWorldFrame(offset.set(left ? 0.068 : -0.068, -0.22, 0.04), this.hand);
+    const attack = this.attack;
+    const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
+    const sweep = attack?.kind === 'branch' ? -0.92 * smooth(0, 0.29, t) + 2.0 * smooth(0.29, 0.76, t) : -0.22;
+    this.core.quaternion.vmult(offset.set(Math.sin(sweep), 0.18, Math.cos(sweep)), this.shaft);
+    this.shaft.normalize();
+    this.shaft.scale(1.08, this.tip);
+    this.hand.vadd(this.tip, this.tip);
+  }
+
+  get attackPower() {
+    return this.boostLeft > 0 ? BOOST_FORCE : 1;
+  }
+  get speedScale() {
+    return this.boostLeft > 0 ? BOOST_SPEED : 1;
+  }
+  stopDrinking() {
+    this.drinking = false;
+    this.sipTime = 0;
+  }
+  drinkStep(held, dt) {
+    this.boostLeft = Math.max(0, this.boostLeft - dt);
+    if (!this.drinking) return;
+    if (!held) {
+      this.stopDrinking();
+      return;
+    }
+    this.sipTime += dt;
+    if (this.sipTime + 1e-8 >= SIP_SECONDS) {
+      this.stopDrinking();
+      this.hasDrink = false;
+      this.boostLeft = BOOST_SECONDS;
+    }
+  }
+  command(action, input) {
+    if (action === 'cancelHold') {
+      this.stopDrinking();
+      return;
+    }
+    if (action === 'attackUp') {
+      const tap = this.drinking && this.sipTime < TAP_SECONDS;
+      this.stopDrinking();
+      if (!tap) return;
+      action = 'tap';
+    }
+    if (this.stagger > 0.08 || this.upright < 0.52) return;
+    if (this.attack) return;
+    if (action === 'attack' && this.hasDrink) {
+      this.drinking = true;
+      this.attackHand = 'rightArm';
+      return;
+    }
+    if (action === 'jump' && this.grounded && !this.seated && this.jumpLock === 0) {
+      // The legs and torso take off together instead of stretching the torso joint.
+      for (const body of Object.values(this.parts)) body.applyImpulse(offset.set(0, body.mass * 7.05, 0));
+      this.grounded = false;
+      this.jumpLock = 0.22;
+    } else if (action === 'dash' && this.cooldown === 0 && this.grounded && !this.seated) {
+      this.dash = 0.18;
+      this.cooldown = 0.63;
+      this.core.applyImpulse(new Vec3(26 * Math.sin(this.heading), 0, 26 * Math.cos(this.heading)));
+    } else if (action === 'fist' || action === 'branch' || (action === 'stone' && this.stones > 0)) {
+      this.weapon = action;
+      this.attackHand = 'rightArm';
+    } else if (action === 'attack' || action === 'heavy' || action === 'tap') {
+      const kind = action === 'heavy' ? 'heavy' : this.weapon;
+      if (kind === 'stone' && !this.stones) return;
+      this.stopDrinking();
+      if (!this.seated && (input.x || input.z)) this.heading = input.facing ?? Math.atan2(input.x, input.z);
+      this.attackHand = kind === 'fist' && this.nextLeft ? 'leftArm' : 'rightArm';
+      if (kind === 'fist') this.nextLeft = !this.nextLeft;
+      this.attack = {
+        kind,
+        age: 0,
+        hit: false,
+        released: false,
+        lunged: false,
+        airborne: !this.grounded,
+        power: this.attackPower,
+      };
+    }
+  }
+
+  drive(input, dt) {
+    this.stagger = Math.max(0, this.stagger - dt);
+    this.cooldown = Math.max(0, this.cooldown - dt);
+    this.jumpLock = Math.max(0, this.jumpLock - dt);
+    this.dash = Math.max(0, this.dash - dt);
+    const moving = Math.hypot(input.x, input.z);
+    const braced = this.stagger <= 0.03;
+    if (!this.seated && !this.attack && braced && (moving || input.facing !== undefined)) {
+      const aim = input.facing ?? Math.atan2(input.x, input.z);
+      this.heading += clamp(
+        Math.atan2(Math.sin(aim - this.heading), Math.cos(aim - this.heading)),
+        -13 * dt,
+        13 * dt,
+      );
+    }
+    const attack = this.attack;
+    if (attack) attack.age += dt;
+    const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
+    const windEnd = attack?.kind === 'heavy' ? 0.42 : 0.29;
+    const swing = smooth(windEnd - 0.04, windEnd + 0.23, t) * (1 - smooth(0.75, 1, t));
+    const wind = smooth(0, windEnd - 0.09, t) * (1 - smooth(windEnd - 0.04, windEnd + 0.16, t));
+    const fatigue = clamp(1 - this.stagger * 2.4, 0.06, 1);
+    const speed = (this.dash > 0 ? 7.5 : attack ? 2.45 : 4.65) * this.speedScale;
+    let ax = input.x / Math.max(1, moving),
+      az = input.z / Math.max(1, moving);
+    if (this.dash > 0) {
+      ax = Math.sin(this.heading);
+      az = Math.cos(this.heading);
+    }
+    const grip = (braced ? 1 : 0.08) * (this.grounded ? 1 : 0.32);
+    const v = this.core.velocity;
+    driveForce.set(ax * speed - v.x, 0, az * speed - v.z);
+    const gain = Math.min(66, 230 / Math.max(0.01, driveForce.length())) * grip;
+    driveForce.scale(gain, driveForce);
+    if (!this.seated) this.core.applyForce(driveForce, offset.set(0, this.grounded ? -0.51 : 0, 0));
+    if (!this.seated && attack && !attack.lunged && t >= windEnd && attack.kind !== 'stone') {
+      const push = attack.kind === 'heavy' ? 31 : attack.kind === 'branch' ? 14 : 10;
+      this.core.applyImpulse(new Vec3(Math.sin(this.heading) * push, 0, Math.cos(this.heading) * push));
+      attack.lunged = true;
+    }
+    this.phase += dt * Math.min(14, Math.hypot(v.x, v.z) * 3.2);
+    const gait = Math.sin(this.phase) * Math.min(1, moving) * (attack ? 0.33 : 1);
+    const pitch = this.dash > 0 ? 0.2 : attack?.kind === 'heavy' ? -0.15 * wind + 0.35 * swing : 0.07 * moving;
+    desired.setFromEuler(pitch, this.heading, 0, 'YXZ');
+    poseMuscle(this.core, desired, 193 * fatigue, 20 * (0.26 + 0.74 * fatigue));
+    for (const part of LIMBS.slice(1)) {
+      let rx = 0,
+        ry = 0,
+        rz = 0;
+      if (part.id.endsWith('Arm')) {
+        rx = this.seated ? -0.62 : -0.22 + part.side * gait * 0.37;
+        if (this.drinking && part.id === 'rightArm') {
+          rx = -2.32;
+          ry = 0.48;
+          rz = 0.15;
+        } else if (attack?.kind === 'heavy') {
+          rx -= 0.42 * wind + 1.45 * swing;
+          rz = part.side * 0.3 * wind;
+        } else if (attack && part.id === this.attackHand) {
+          rx += attack.kind === 'stone' ? -2.65 * wind - 1.58 * swing : 0.65 * wind - 1.65 * swing;
+          ry = attack.kind === 'branch' ? -0.85 * wind + 1.23 * swing : -part.side * 0.18 * swing;
+        } else if (attack) rx -= 0.52 * wind;
+      } else if (part.id.endsWith('Leg')) {
+        rx = this.seated ? -1.36 : -part.side * gait * 0.51 + (!this.grounded ? 0.24 * part.side : 0);
+      } else rx = this.drinking ? -0.17 : -pitch * 0.65;
+      local.setFromEuler(rx, ry, rz, 'YXZ');
+      this.core.quaternion.mult(local, desired);
+      const stiffness = part.id.endsWith('Arm') ? 9 : 13;
+      poseMuscle(
+        this.parts[part.id],
+        desired,
+        stiffness * fatigue,
+        (part.id === 'head' ? 0.77 : 0.53) * (0.28 + 0.72 * fatigue),
+      );
+    }
+    this.lastHand.copy(this.hand);
+    this.lastTip.copy(this.tip);
+  }
+}
+
+// Return the first body touched by the swept glove, shaft or shoulder.
+export function sweepParts(target, start, end, radius) {
+  const dx = end.x - start.x,
+    dy = end.y - start.y,
+    dz = end.z - start.z,
+    len = dx * dx + dy * dy + dz * dz;
+  let best = null,
+    earliest = Infinity;
+  for (const part of LIMBS) {
+    const body = target.parts[part.id],
+      c = body.position;
+    const ox = start.x - c.x,
+      oy = start.y - c.y,
+      oz = start.z - c.z,
+      reach = radius + part.radius;
+    const dot = ox * dx + oy * dy + oz * dz,
+      outside = ox * ox + oy * oy + oz * oz - reach * reach;
+    let fraction = 0;
+    if (outside > 0) {
+      const disc = dot * dot - len * outside;
+      if (len < 1e-9 || disc < 0) continue;
+      fraction = (-dot - Math.sqrt(disc)) / len;
+      if (fraction < 0 || fraction > 1) continue;
+    }
+    if (fraction >= earliest) continue;
+    earliest = fraction;
+    const point = new Vec3(start.x + dx * fraction, start.y + dy * fraction, start.z + dz * fraction);
+    best = { body, point, part: part.id };
+  }
+  return best;
+}
+
+export function strikeContact(attacker, defender) {
+  const kind = attacker.attack.kind;
+  if (kind === 'branch')
+    return (
+      sweepParts(defender, attacker.hand, attacker.tip, 0.11) ??
+      sweepParts(defender, attacker.lastTip, attacker.tip, 0.13)
+    );
+  if (kind === 'heavy') {
+    const chest = attacker.core.pointToWorldFrame(new Vec3(0, 0.21, 0.08));
+    const shoulder = attacker.core.pointToWorldFrame(new Vec3(0, 0.25, 0.78));
+    return sweepParts(defender, chest, shoulder, 0.27);
+  }
+  const glove = attacker.hand.vadd(
+    new Vec3(0.15 * Math.sin(attacker.heading), 0, 0.15 * Math.cos(attacker.heading)),
+  );
+  return sweepParts(defender, attacker.lastHand, glove, 0.205);
+}
+
+export function impact(target, source, kind, contact, direction, airborne = false, power = source.attackPower) {
+  const profile = STRIKES[kind],
+    dx = direction.x,
+    dz = direction.z;
+  const length = Math.hypot(dx, dz) || 1;
+  let nx = dx / length,
+    nz = dz / length;
+  if (kind === 'branch') {
+    const x = nx;
+    nx = 0.91 * x + 0.415 * nz;
+    nz = 0.91 * nz - 0.415 * x;
+  }
+  source.core.getVelocityAtWorldPoint(contact.point, velocity);
+  const rush =
+    kind === 'stone'
+      ? clamp(length / 8, 0.65, 1.4)
+      : 1 + clamp((velocity.x * nx + velocity.z * nz) * 0.043, -0.12, 0.3);
+  const magnitude = profile.push * rush * power * (airborne && kind !== 'stone' ? 1.14 : 1);
+  const kick = new Vec3(nx * magnitude, power * profile.lift * (target.grounded ? 1 : 0.57), nz * magnitude);
+  // Splitting the impulse transfers momentum to the trunk and twists the struck joint.
+  const fraction = contact.body === target.core ? 1 : 0.81;
+  contact.point.vsub(target.core.position, offset);
+  offset.scale(0.72, offset);
+  target.core.applyImpulse(kick.scale(fraction), offset);
+  if (fraction < 1) {
+    contact.point.vsub(contact.body.position, offset);
+    contact.body.applyImpulse(kick.scale(1 - fraction), offset);
+  }
+  if (kind !== 'stone') source.core.applyImpulse(kick.scale(-0.12));
+  target.stagger = Math.max(target.stagger, profile.stagger);
+  target.dash = 0;
+  target.attack = null;
+}

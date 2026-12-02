@@ -1,0 +1,121 @@
+import * as THREE from 'three';
+import { branchModel, stoneModel } from './weapons.mjs';
+import { SLOT_COLORS, ATTACKS, MAX_HP } from './match-rules.mjs';
+import { START, GROUND, RESIDENT, floorAt, surfaceAt } from './world.mjs';
+import { makePracticeTarget } from './scenery.mjs';
+
+export function makeMatchView(scene, actor, createActor, resident, hud) {
+  const avatars = new Map(), rocks = new Map();
+  const local = { x: START.x, y: GROUND, z: START.z, hp: MAX_HP };
+  const prototypes = { branch: branchModel(), stone: stoneModel() };
+  const circle = new THREE.RingGeometry(0.37, 0.412, 32);
+  const ringColors = SLOT_COLORS.map(color => new THREE.MeshBasicMaterial({ color, depthWrite: false }));
+  const screen = new THREE.Vector3(), normal = new THREE.Vector3(), zAxis = new THREE.Vector3(0, 0, 1);
+  const npcLabel = document.getElementById('resident-label');
+  const npcFloor = floorAt(RESIDENT.x, RESIDENT.z);
+  const target = makePracticeTarget(scene);
+  const peers = [], groundItems = [];
+  let own = 0;
+  actor.root.visible = false;
+  scene.add(resident.root);
+  document.getElementById('ys-label').hidden = true;
+
+  function createView(slot) {
+    const doll = slot === own ? actor : createActor('YS ' + slot);
+    const label = document.createElement('span'), text = document.createElement('span');
+    const meter = document.createElement('span'), fill = document.createElement('i');
+    label.className = 'character-label fighter-label';
+    label.style.setProperty('--fighter-color', SLOT_COLORS[slot - 1]);
+    text.textContent = slot === own ? '你 · YS ' + slot + 'P' : 'YS ' + slot + 'P';
+    meter.className = 'fighter-meter';
+    meter.append(fill); label.append(text, meter); hud.append(label);
+    const ring = new THREE.Mesh(circle, ringColors[slot - 1]);
+    const branch = prototypes.branch.clone(), stone = prototypes.stone.clone();
+    doll.grip.add(branch, stone);
+    scene.add(doll.root, ring);
+    return { doll, ring, branch, stone, label, fill, pos: new THREE.Vector3(), life: -1, latest: null };
+  }
+  function remove(view) {
+    view.label.remove(); view.ring.removeFromParent(); view.doll.root.removeFromParent();
+    view.branch.removeFromParent(); view.stone.removeFromParent();
+  }
+  function reset(slot) {
+    for (const v of avatars.values()) remove(v);
+    for (const v of rocks.values()) v.mesh.removeFromParent();
+    avatars.clear(); rocks.clear(); peers.length = groundItems.length = 0;
+    actor.root.visible = false;
+    own = slot;
+  }
+  function apply(state) {
+    const joined = new Set();
+    peers.length = 0;
+    for (const p of state.players) {
+      joined.add(p.slot);
+      const v = avatars.get(p.slot) ?? createView(p.slot);
+      avatars.set(p.slot, v);
+      if (v.life !== p.life) {
+        v.pos.set(p.x, p.y, p.z);
+        v.doll.root.rotation.y = p.heading;
+        v.life = p.life;
+      }
+      v.latest = p;
+      v.doll.root.visible = p.hp > 0;
+      v.fill.style.transform = 'scaleX(' + p.hp / MAX_HP + ')';
+      v.branch.visible = p.weapon === 'branch';
+      v.stone.visible = p.weapon === 'stone' && !(p.attack?.kind === 'stone' && p.attack.progress >= ATTACKS.stone.release);
+      if (p.slot !== own) peers.push({ ...p, color: SLOT_COLORS[p.slot - 1] });
+    }
+    for (const [id, v] of avatars) if (!joined.has(id)) { remove(v); avatars.delete(id); }
+    const ids = new Set();
+    groundItems.length = 0;
+    for (const s of state.stones) {
+      ids.add(s.id);
+      let v = rocks.get(s.id);
+      if (!v) {
+        const mesh = prototypes.stone.clone();
+        mesh.position.set(s.x, s.y, s.z); scene.add(mesh);
+        v = { mesh }; rocks.set(s.id, v);
+      }
+      v.to = s;
+      if (!s.air) groundItems.push({ state: 'ground', marker: { position: s } });
+    }
+    for (const [id, v] of rocks) if (!ids.has(id)) { v.mesh.removeFromParent(); rocks.delete(id); }
+  }
+  function animate(dt) {
+    const blend = 1 - Math.exp(-27 * dt);
+    for (const [id, v] of avatars) {
+      const p = v.latest, pos = v.pos;
+      const x = pos.x, z = pos.z;
+      pos.x += (p.x - x) * blend; pos.y += (p.y - pos.y) * blend; pos.z += (p.z - z) * blend;
+      const body = { ...p, x: pos.x, y: pos.y, z: pos.z };
+      v.doll.tick(body, pos.y, p.heading, Math.hypot(pos.x - x, pos.z - z), dt, p.weapon, p.attack);
+      if (id === own) Object.assign(local, body);
+      const surface = surfaceAt(pos.x, pos.z);
+      v.ring.visible = !!p.hp && !!surface;
+      if (v.ring.visible) {
+        v.ring.position.set(pos.x, floorAt(pos.x, pos.z) + 0.017, pos.z);
+        v.ring.quaternion.setFromUnitVectors(zAxis, normal.set(-surface.slopeX, 1, -surface.slopeZ).normalize());
+        v.ring.scale.setScalar(p.shield ? 1.25 : 1);
+      }
+    }
+    for (const { mesh, to } of rocks.values()) {
+      mesh.position.lerp(screen.set(to.x, to.y, to.z), blend);
+      if (to.air) mesh.rotateX(dt * 8);
+    }
+    const dx = local.x - RESIDENT.x, dz = local.z - RESIDENT.z;
+    resident.tick(RESIDENT, npcFloor, Math.hypot(dx, dz) < 2.8 ? Math.atan2(dx, dz) : 0.55, 0, dt, 'fist', null);
+    target.tick(dt);
+  }
+  function label(element, doll, camera, w, h) {
+    screen.copy(doll.root.position); screen.y += doll.height + 0.14; screen.project(camera);
+    element.hidden = !doll.root.visible || Math.abs(screen.x) > 1.03 || Math.abs(screen.y) > 1.03 || Math.abs(screen.z) > 1;
+    if (!element.hidden) element.style.transform = 'translate(' + Math.round((screen.x + 1) * w / 2) + 'px,' +
+      Math.round((1 - screen.y) * h / 2) + 'px) translate(-50%,-100%)';
+  }
+  function labels(camera, w, h) {
+    camera.updateMatrixWorld();
+    label(npcLabel, resident, camera, w, h);
+    for (const v of avatars.values()) label(v.label, v.doll, camera, w, h);
+  }
+  return { local, peers, groundItems, apply, animate, labels, reset };
+}

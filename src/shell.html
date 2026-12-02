@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#283e36">
+  <title>YS Survivor · 主菜单</title>
+  <style>
+    :root{
+      color-scheme:light;font-family:"Barlow","PingFang SC","Microsoft Yahei",system-ui,sans-serif;
+      --cream:#fff1d1;--gold:#eac783;--panel:#263e42f2;--line:#d5cba66b;
+      --edge:clamp(12px,2.2vw,30px);--left:max(var(--edge),env(safe-area-inset-left));
+      --right:max(var(--edge),env(safe-area-inset-right));--bottom:max(var(--edge),env(safe-area-inset-bottom));
+      --top:max(var(--edge),env(safe-area-inset-top));--slot-width:clamp(53px,6vw,68px);
+    }
+    *{box-sizing:border-box}
+    html,body,main{width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+    body{background:#92afb4;color:var(--cream)}
+    main{height:100dvh;position:relative;isolation:isolate}
+    button{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation;cursor:pointer}
+    button:disabled{cursor:default}
+    button:focus-visible{outline:3px solid #fff0ac;outline-offset:3px}
+    #game{display:block;width:100%;height:100%;outline:none;touch-action:none}
+    #hud{position:absolute;inset:0;pointer-events:none;user-select:none;-webkit-user-select:none}
+    [hidden]{display:none!important}
+    .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    .place,.map-wrap,.belt,.action{background:var(--panel);border:1px solid var(--line);box-shadow:0 3px 12px #213b322e}
+    .place{position:absolute;left:var(--left);top:var(--top);display:flex;align-items:center;gap:12px;padding:11px 18px 11px 12px;border-radius:5px}
+    .emblem{width:38px;height:42px;position:relative;background:#ddbc7e;clip-path:polygon(50% 0,96% 22%,96% 72%,50% 100%,4% 72%,4% 22%)}
+    .emblem::before{content:"";position:absolute;inset:8px 7px;background:#365656;clip-path:polygon(42% 0,58% 0,58% 19%,75% 19%,75% 32%,58% 32%,58% 72%,78% 60%,70% 55%,98% 41%,95% 72%,88% 66%,50% 100%,12% 66%,5% 72%,2% 41%,30% 55%,22% 60%,42% 72%,42% 32%,25% 32%,25% 19%,42% 19%)}
+    .place h1,.place p{margin:0}
+    .place h1{font-family:"Barlow Condensed","DIN Condensed","Arial Narrow",system-ui,sans-serif;font-size:clamp(21px,2vw,27px);font-weight:750;line-height:1.04;letter-spacing:.055em}
+    .place p{margin-top:5px;color:#decda6;font-size:.83rem;letter-spacing:.14em}
+    .map-wrap{position:absolute;right:var(--right);top:var(--top);width:clamp(96px,10vw,140px);padding:3px;border-radius:5px}
+    #map{display:block;width:100%;height:auto;border-radius:2px}
+    .north{position:absolute;right:5px;top:4px;color:#e5dbbd;font:700 10px/1.2 "Barlow",sans-serif}
+    .belt{position:absolute;left:var(--left);bottom:var(--bottom);display:flex;gap:4px;padding:4px;border-radius:6px;pointer-events:auto}
+    .slot{position:relative;display:grid;align-content:end;justify-items:center;gap:3px;width:var(--slot-width);height:66px;
+      padding:6px 2px;border:1px solid #bdc6a650;border-radius:3px;background:#395046;color:#f3ead1;font-size:12px;font-weight:600;line-height:1.1}
+    .slot[aria-pressed="true"]{background:#506253;border-color:var(--gold);box-shadow:inset 0 -3px #eac783}
+    .slot.empty{background:#30463e;border-color:#afbaa130;color:#c1c4af}
+    .slot.empty .icon{opacity:.46}
+    .slot:not(:disabled):hover,.action:not(:disabled):hover{border-color:var(--gold)}
+    .hotkey,.quantity{position:absolute;top:4px;font-family:"Barlow",sans-serif;font-size:10px;line-height:1;color:#e1d2af;font-variant-numeric:tabular-nums}
+    .hotkey{left:5px}.quantity{right:5px}
+    .icon,.icon::before,.icon::after{display:block}
+    .icon{width:34px;height:30px;position:relative;overflow:hidden}
+    .icon::before,.icon::after{content:"";position:absolute}
+    .icon-fist{background:linear-gradient(150deg,#f3d7a4 48%,#c99868 52%);clip-path:polygon(5% 31%,15% 18%,26% 18%,31% 10%,44% 10%,49% 6%,61% 8%,67% 15%,77% 16%,87% 30%,80% 43%,86% 38%,96% 46%,91% 66%,69% 84%,67% 97%,29% 97%,25% 81%,12% 67%)}
+    .icon-fist::before{width:24px;height:11px;left:3px;top:7px;transform:rotate(-22deg);background:repeating-linear-gradient(90deg,transparent 0 6px,#926845 6px 8px)}
+    .icon-fist::after{left:6px;bottom:4px;width:19px;height:3px;transform:rotate(-12deg);background:#e7c696}
+    .icon-branch{background:linear-gradient(40deg,#846047 17%,#d0a26e 42%,#b48455 78%,#edd19a 80%);clip-path:polygon(0 84%,29% 55%,44% 46%,43% 10%,48% 5%,54% 37%,81% 16%,92% 3%,98% 8%,87% 25%,64% 45%,85% 43%,88% 48%,59% 55%,35% 69%,12% 98%,5% 98%)}
+    .icon-stone{background:#a5b7b4;clip-path:polygon(4% 54%,17% 29%,48% 12%,78% 22%,96% 53%,89% 76%,51% 90%,16% 86%)}
+    .icon-stone::before{inset:0;background:#d0d6c9;clip-path:polygon(4% 54%,17% 29%,48% 12%,72% 26%,51% 51%,22% 64%)}
+    .icon-stone::after{inset:0;background:#718783;clip-path:polygon(22% 64%,51% 51%,72% 26%,96% 53%,89% 76%,51% 90%,16% 86%)}
+    .controls{position:absolute;right:var(--right);bottom:var(--bottom);display:grid;justify-items:end;gap:7px}
+    .action{pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;min-width:90px;padding:6px 13px;border-radius:5px;font-size:14px;font-weight:650}
+    #pickup{background:#f6e5bff5;color:#3d493b;border-color:#b69765}
+    #attack.striking{background:#365046;color:#d3d8c6}
+    kbd{display:grid;place-items:center;min-width:20px;height:21px;padding:0 3px;border:1px solid currentColor;border-bottom-width:2px;border-radius:3px;font:650 12px/1 "Barlow",sans-serif}
+    .movement{padding:4px 7px;border-radius:3px;background:#2f473bd9;color:#f2e9d0;font-size:11px;letter-spacing:.03em}
+    #stick{display:none;position:absolute;bottom:calc(var(--bottom) + 85px);left:var(--left);width:96px;height:96px;
+      border:1.5px solid #f4f1d4a8;border-radius:50%;background:#2a46396e;box-shadow:inset 0 0 0 7px #e9efcf0d;pointer-events:auto;touch-action:none}
+    #stick::before,#stick::after{content:"";position:absolute;left:50%;top:50%;border-radius:2px;background:#e2e8cc6b;transform:translate(-50%,-50%)}
+    #stick::before{height:72%;width:2px}#stick::after{width:72%;height:2px}
+    .knob{position:absolute;z-index:1;left:calc(50% - 17px);top:calc(50% - 17px);width:34px;height:34px;border:1px solid #e9edcfbd;border-radius:50%;background:#e8e7cbda}
+    .active .knob{background:#fff3cc}
+    .maneuvers{display:flex;gap:5px}
+    .maneuvers .action{min-width:0;padding:6px 9px;font-size:13px}
+    .character-label{position:absolute;top:0;left:0;padding:2px 5px;border-radius:3px;background:#2a4145df;color:#f3e4bd;font-size:10px;line-height:1.2;pointer-events:none}
+
+    #resident-dialog{margin:auto;width:min(310px,88vw);padding:19px;border-radius:6px;border:1px solid #b4bba4;background:#f3ecd7;color:#2c443e}
+    #resident-dialog::backdrop{background:#17303574}
+    #resident-dialog h2{font-size:18px;margin:0 0 8px}
+    #resident-dialog p{margin:0 0 15px;font-size:14px;line-height:1.6}
+    #resident-dialog footer{display:flex;justify-content:flex-end;gap:7px}
+    #resident-dialog button{border:0;border-radius:3px;padding:9px 12px;background:#d9dfce}
+    #resident-dialog #claim-stone{background:#375651;color:#fff1d1}
+    #status{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:85vw;margin:0;padding:14px 20px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+    @media(any-pointer:coarse){#stick{display:block}.movement,.action kbd,.hotkey{display:none}.action{min-height:46px}.controls{gap:8px}.maneuvers .action{min-width:48px;min-height:44px}}
+    @media(max-width:540px),(max-height:470px){
+      .place{padding:8px 11px 8px 8px;gap:8px}.emblem{width:30px;height:34px}.place p{font-size:12px;margin-top:3px}
+      .map-wrap{width:88px}.belt{gap:3px;padding:3px}.slot{height:56px;width:48px;font-size:11px}.icon{width:29px;height:25px}
+      #stick{bottom:calc(var(--bottom) + 71px);width:80px;height:80px}.action{min-width:73px;padding:6px 10px}
+    }
+  </style>
+</head>
+<body>
+  <main aria-label="YS Survivor 网页游戏">
+    <section id="title-menu" aria-labelledby="menu-title">
+      <div class="title-art" aria-hidden="true"><img src="data:image/webp;base64,__HARBOR_ART__" alt="" width="1440" height="1120"></div>
+      <div class="title-content">
+        <div class="title-place"><span class="emblem" aria-hidden="true"></span>松湾货运码头</div>
+        <h1 id="menu-title" aria-label="YS Survivor"><span>YS</span><span>SURVIVOR</span></h1>
+        <nav class="mode-choices" aria-label="选择游戏模式">
+          <a class="mode-choice mode-solo" id="choose-solo" href="?mode=solo">
+            <span class="mode-symbol" aria-hidden="true"><i></i></span>
+            <span class="mode-text"><strong>单人模式</strong><small>浮台擂台 · 将 AI 对手打落水</small></span>
+            <span class="mode-arrow" aria-hidden="true"></span>
+          </a>
+          <button class="mode-choice mode-online" type="button" id="choose-online" aria-haspopup="dialog" aria-controls="room-lobby" disabled>
+            <span class="mode-symbol group-symbol" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="mode-text"><strong>联机对战</strong><small class="online-description">2–6 人同场，自由对战</small><small class="online-unavailable">暂未开放</small></span>
+            <span class="mode-arrow" aria-hidden="true"></span>
+          </button>
+        </nav>
+      </div>
+      <dialog id="room-lobby" aria-labelledby="lobby-title">
+        <div class="lobby-heading"><h2 id="lobby-title">联机对战</h2><button type="button" id="lobby-back" aria-label="返回主菜单">×</button></div>
+        <p>和朋友输入相同的房间号即可同场，最多 6 人。</p>
+        <form id="join-form" novalidate>
+          <label for="join-code">房间号</label>
+          <input id="join-code" name="room" type="text" value="DOCK" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="code-issue">
+          <span id="code-issue" role="alert" hidden>请输入 1–24 个英文字母、数字、短横线或下划线。</span>
+          <p id="local-host-help" hidden>在游戏项目目录运行 <code>npm run multiplayer</code> 即可开启本机联机服务。</p>
+          <div class="lobby-actions"><button type="button" id="create-room">新建房间</button><button type="submit" id="join-room">进入房间</button></div>
+        </form>
+      </dialog>
+    </section>
+    <header id="play-header" class="place" hidden>
+      <button type="button" id="play-menu-open" class="home-link" aria-haspopup="dialog" aria-controls="play-menu" aria-expanded="false" aria-keyshortcuts="Escape">菜单 <kbd aria-hidden="true">Esc</kbd></button>
+      <div><h1>YS SURVIVOR</h1><p id="play-mode"></p></div>
+      <a id="solo-area-link" hidden></a>
+    </header>
+    <dialog id="play-menu" aria-labelledby="play-menu-title">
+      <h2 id="play-menu-title">游戏已暂停</h2>
+      <p id="play-menu-online" hidden>联机对战仍在进行。</p>
+      <button type="button" id="play-resume">继续游戏</button>
+      <a data-menu-link href="?">返回主菜单</a>
+    </dialog>
+    <canvas id="game" tabindex="0" aria-label="松湾货运码头" aria-describedby="instructions" hidden></canvas>
+    <p id="instructions" class="sr-only">用 WASD、方向键或摇杆移动。空格跳跃，Shift 短冲，J 轻攻击，可在空中出招。E 拾取物品或与补给员交谈。1、2、3 切换武器。</p>
+    <div id="hud" hidden>
+      <span id="ys-label" class="character-label" aria-hidden="true">YS</span>
+      <span id="resident-label" class="character-label resident-label" aria-hidden="true">补给员</span>
+      <span id="bot-label" class="character-label" aria-hidden="true" hidden>陪练 AI</span>
+      <section id="bout-hud" aria-label="浮台擂台" hidden>
+        <span class="bout-vs">YS <i>VS</i> 陪练</span>
+        <strong id="bout-status" role="status">准备开擂</strong>
+        <div id="energy-readout" hidden><span id="energy-label" role="status"></span><b id="energy-time"></b>
+          <progress id="energy-meter" max="5" value="0" aria-label="饮用进度" hidden></progress>
+        </div>
+      </section>
+      <section id="bout-result" role="region" aria-labelledby="bout-outcome" hidden>
+        <p id="bout-verdict"></p><h2 id="bout-outcome"></h2>
+        <button type="button" id="bout-again">再来一局</button>
+        <a href="?mode=solo&amp;area=dock">去码头练习</a>
+      </section>
+      <aside class="map-wrap" aria-label="小地图"><canvas id="map" aria-label="码头俯视图，箭头标出 YS，浅绿菱形标出补给员，圆点标出地上的武器"></canvas><span class="north" aria-hidden="true">N</span></aside>
+      <div class="belt" role="group" aria-label="武器物品栏">
+        <button type="button" class="slot" data-command="fist" aria-keyshortcuts="1" aria-pressed="true"><span class="hotkey">1</span><span class="icon icon-fist" aria-hidden="true"></span>徒手</button>
+        <button type="button" class="slot" data-command="branch" aria-keyshortcuts="2" aria-pressed="false" disabled><span class="hotkey">2</span><span class="icon icon-branch" aria-hidden="true"></span>树枝</button>
+        <button type="button" class="slot" data-command="stone" aria-keyshortcuts="3" aria-pressed="false" disabled><span class="hotkey">3</span><span class="quantity" id="stone-count">×0</span><span class="icon icon-stone" aria-hidden="true"></span>石头</button>
+      </div>
+      <div id="stick" aria-label="拖动摇杆移动"><span class="knob"></span></div>
+      <div class="controls">
+        <button type="button" class="action" id="chair-action" data-command="ride" aria-keyshortcuts="F" hidden><kbd aria-hidden="true">F</kbd><span class="label">坐上轮椅</span></button>
+        <button type="button" class="action" id="pickup" data-command="pickup" aria-keyshortcuts="E" hidden><kbd aria-hidden="true">E</kbd><span class="label">拾取</span></button>
+        <div class="maneuvers">
+          <button type="button" class="action" id="dash-action" data-command="dash" aria-keyshortcuts="Shift"><kbd aria-hidden="true">Shift</kbd><span class="label">短冲</span></button>
+          <button type="button" class="action" id="jump-action" data-command="jump" aria-keyshortcuts="Space"><kbd aria-hidden="true">空格</kbd>跳跃</button>
+        </div>
+        <button type="button" class="action" id="ring-heavy" data-command="heavy" aria-keyshortcuts="K" hidden><kbd aria-hidden="true">K</kbd>重推</button>
+        <button type="button" class="action" id="attack" data-command="attack" aria-keyshortcuts="J"><kbd aria-hidden="true">J</kbd><span class="label">轻拳</span></button>
+        <span class="movement">WASD / 方向键移动</span>
+      </div>
+    </div>
+    <dialog id="resident-dialog" aria-labelledby="resident-title">
+      <h2 id="resident-title">补给员</h2>
+      <p id="resident-speech" aria-live="polite"></p>
+      <footer><button type="button" id="resident-leave">离开</button><button type="button" id="claim-stone">领一枚石头</button></footer>
+    </dialog>
+    <section id="match-panel" hidden aria-label="联机对战">
+      <header><strong id="room-label"></strong><span id="room-size"></span><button type="button" id="invite-open">邀请</button></header>
+      <div id="match-notice" role="status">正在连接房间…</div>
+      <div class="match-vitals"><b id="self-label"></b><progress id="self-health" max="100" value="100" aria-label="我的体力"></progress><span id="health-text"></span></div>
+      <details id="scoreboard"><summary>比分</summary><ol id="score-list"></ol></details>
+    </section>
+    <div id="match-error" hidden role="alert">
+      <p id="match-error-text"></p><div><button type="button" id="match-retry">重试</button><button type="button" id="new-room">新建房间</button><a data-menu-link href="?">返回主菜单</a></div>
+    </div>
+    <dialog id="invite-dialog" aria-labelledby="invite-title">
+      <h2 id="invite-title">邀请玩家</h2><p id="invite-info"></p>
+      <label for="room-url">房间链接</label><input id="room-url" type="text" readonly>
+      <div><button type="button" id="invite-close">关闭</button><button type="button" id="copy-room">复制链接</button></div>
+    </dialog>
+    <p role="status" id="status" hidden>正在进入松湾货运码头…</p>
+    <noscript>请启用 JavaScript 进入游戏。</noscript>
+  </main>
+  <script type="application/octet-stream" id="doll-bytes">__PHOTO_DOLL__</script>
+  <script type="application/octet-stream" id="supply-actor-data">__CAMP_NPC__</script>
+  <script>__GAME_CODE__</script>
+</body>
+</html>
