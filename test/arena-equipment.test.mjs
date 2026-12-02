@@ -48,6 +48,22 @@ function moveTo(fighter, x, floor, z) {
   fighter.readPose();
 }
 
+function landWithOneJump(bout, tier, x, z) {
+  const cx = (tier.x0 + tier.x1) / 2, cz = (tier.z0 + tier.z1) / 2;
+  const { you } = bout;
+  bout.advance({ x, z, commands: ['jump'] }, STEP);
+  let settled = 0;
+  for (let i = 0; i < 140 && bout.phase === 'fight'; i++) {
+    const p = you.player;
+    const moving = (cx - p.x) * x + (cz - p.z) * z > 0.25;
+    bout.advance(moving ? { x, z, commands: [] } : still, STEP);
+    const onTop = surfaceAt(p.x, p.z, BOUT_SURFACES) === tier && Math.abs(p.y - tier.y) < 0.15;
+    settled = onTop && you.grounded ? settled + 1 : 0;
+    if (settled >= 8) return true;
+  }
+  return false;
+}
+
 function mount(bout) {
   const chair = bout.chair,
     you = bout.you;
@@ -60,7 +76,61 @@ function mount(bout) {
   assert.ok(bout.world.constraints.includes(chair.joint));
 }
 
-test('both cargo routes require a jump onto the low platform and a second jump across the gap', () => {
+test('a player pressed against any cargo platform can jump onto it in a live AI bout', () => {
+  for (const route of CARGO_ROUTES) {
+    for (const tier of [route.step, route.high]) {
+      const bout = startBout(false);
+      const z = Math.sign((tier.z0 + tier.z1) / 2 - RING_Z);
+      const edge = z > 0 ? tier.z0 : tier.z1;
+      moveTo(bout.you, (tier.x0 + tier.x1) / 2, RING_DECK.y, edge - z * 0.65);
+      ticks(bout, 40, { ...still, z });
+      assert.ok(bout.you.player.y < RING_DECK.y + 0.15);
+      assert.ok(landWithOneJump(bout, tier, 0, z), tier.kind + ' at z=' + edge);
+    }
+  }
+});
+
+test('one directional jump from rest on either low platform clears the gap', () => {
+  for (const { step, high } of CARGO_ROUTES) {
+    const bout = startBout();
+    const x = Math.sign(high.x0 - step.x0);
+    const edge = x > 0 ? step.x1 : step.x0;
+    moveTo(bout.you, edge - x * 0.85, step.y, (step.z0 + step.z1) / 2);
+    ticks(bout, 20);
+    assert.ok(landWithOneJump(bout, high, x, 0));
+  }
+});
+
+test('a tap just before landing on cargo triggers one jump, and a midair tap expires', () => {
+  const bout = startBout(), { you } = bout, tier = CARGO_ROUTES[0].step;
+  moveTo(you, (tier.x0 + tier.x1) / 2, tier.y + 0.65, (tier.z0 + tier.z1) / 2);
+  for (let i = 0; i < 60 && you.player.y > tier.y + 0.16; i++) bout.advance(still, STEP);
+  assert.ok(!you.grounded && you.core.velocity.y < -1);
+  bout.advance({ ...still, commands: ['jump'] }, STEP);
+  for (let i = 0; i < 14 && you.jumpLock === 0; i++) bout.advance(still, STEP);
+  assert.ok(you.jumpLock > 0 && you.core.velocity.y > 4);
+  ticks(bout, 26);
+  assert.ok(!you.grounded && you.jumpLock === 0 && you.player.y > tier.y + 0.8);
+  bout.advance({ ...still, commands: ['jump'] }, STEP);
+  for (let i = 0; i < 125; i++) {
+    assert.equal(you.jumpLock, 0);
+    bout.advance(still, STEP);
+  }
+  assert.ok(Math.abs(you.player.y - tier.y) < 0.15 && you.grounded);
+});
+
+test('a single tap just after stepping off the edge of a cargo platform still takes off', () => {
+  const { step } = CARGO_ROUTES[0], bout = startBout(), { you } = bout;
+  moveTo(you, step.x1 - 0.75, step.y, (step.z0 + step.z1) / 2);
+  ticks(bout, 10);
+  const run = { ...still, x: 1 };
+  for (let i = 0; i < 90 && (you.player.x <= step.x1 || you.grounded); i++) bout.advance(run, STEP);
+  assert.ok(!you.grounded && you.player.y > step.y - 0.12);
+  bout.advance({ ...run, commands: ['jump'] }, STEP);
+  assert.ok(you.jumpLock > 0 && you.core.velocity.y > 4);
+});
+
+test('both cargo routes support the two jumps via the low platform and block walking up its wall', () => {
   for (const { step, high } of CARGO_ROUTES) {
     const bout = startBout(),
       you = bout.you;
@@ -259,12 +329,12 @@ test('keyboard and simultaneous touch controls distinguish hold, release and can
   emit(win, 'keydown', { code: 'KeyF' });
   emit(win, 'keydown', { code: 'KeyJ' });
   emit(win, 'keydown', { code: 'KeyJ', repeat: true });
-  emit(attack, 'pointerdown', { pointerId: 12, button: 0 });
+  assert.equal(emit(attack, 'pointerdown', { pointerId: 12, button: 0 }), false);
   assert.deepEqual(input.read().commands, ['ride', 'attack']);
   emit(win, 'keyup', { code: 'KeyJ' });
   assert.ok(input.read().attackHeld);
   emit(pad, 'pointerdown', { pointerId: 4, button: 0, clientX: 82, clientY: 50 });
-  emit(dash, 'pointerdown', { pointerId: 15, button: 0 });
+  assert.equal(emit(dash, 'pointerdown', { pointerId: 15, button: 0 }), false);
   const moving = input.read();
   assert.ok(moving.attackHeld && moving.dashHeld && moving.x === 1);
   assert.deepEqual(moving.commands, ['dash']);
@@ -284,4 +354,8 @@ test('keyboard and simultaneous touch controls distinguish hold, release and can
   const reset = input.read();
   assert.deepEqual(reset.commands, ['cancelHold']);
   assert.ok(!reset.attackHeld && !reset.dashHeld && reset.x === 0 && reset.z === 0);
+  emit(win, 'keydown', { code: 'Space' });
+  emit(win, 'keydown', { code: 'Space', repeat: true });
+  assert.deepEqual(input.read().commands, ['jump']);
+  emit(win, 'keyup', { code: 'Space' });
 });

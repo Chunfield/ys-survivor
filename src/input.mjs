@@ -74,7 +74,11 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
       button.addEventListener('pointerdown', (event) => {
         if (event.button !== 0 || suspended() || button.disabled) return;
         press(command, event.pointerId);
-        if (ringControls && holds[command]) button.setPointerCapture(event.pointerId);
+        if (ringControls && holds[command]) {
+          // Keep keyboard focus on the game so Space still jumps after a pointer attack or dash.
+          event.preventDefault();
+          button.setPointerCapture(event.pointerId);
+        }
       });
     if (ringControls && holds[command]) {
       button.addEventListener('contextmenu', (e) => e.preventDefault());

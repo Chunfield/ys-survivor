@@ -3,6 +3,9 @@ import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD } from './world.mjs'
 import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
 
 export const STEP = 1 / 90;
+// Measured with the articulated fighter pushing against the 1.68 m cargo wall.
+const JUMP_SPEED = 9.7, JUMP_FORWARD_SPEED = 2.8;
+const GROUND_GRACE = 0.08, JUMP_BUFFER = 0.12;
 export const FLOOR_GROUP = 1,
   PLAYER_GROUP = 2,
   BOT_GROUP = 4,
@@ -107,6 +110,7 @@ export class Puppet {
     this.seated = false;
     this.hasDrink = this.drinking = false;
     this.sipTime = this.boostLeft = this.jumpLock = 0;
+    this.groundGrace = this.jumpBuffer = 0;
     this.nextLeft = false;
     this.attackHand = 'rightArm';
     this.player = { x: 0, y: RING_DECK.y, z: RING_Z };
@@ -223,10 +227,24 @@ export class Puppet {
       this.attackHand = 'rightArm';
       return;
     }
-    if (action === 'jump' && this.grounded && !this.seated && this.jumpLock === 0) {
-      // The legs and torso take off together instead of stretching the torso joint.
-      for (const body of Object.values(this.parts)) body.applyImpulse(offset.set(0, body.mass * 7.05, 0));
+    if (action === 'jump' && !this.seated && this.jumpLock === 0) {
+      if (!this.grounded && this.groundGrace === 0) {
+        this.jumpBuffer = JUMP_BUFFER;
+        return;
+      }
+      const takeoff = new Vec3(input.x, 0, input.z);
+      const strength = Math.min(1, takeoff.length());
+      takeoff.normalize();
+      const forward = Math.max(0, this.core.velocity.dot(takeoff));
+      takeoff.scale(Math.max(0, JUMP_FORWARD_SPEED * strength - forward), takeoff);
+      takeoff.y = Math.max(0, JUMP_SPEED - this.core.velocity.y);
+      // Give every joint the same change in velocity, including a push-off from rest.
+      for (const body of Object.values(this.parts)) {
+        takeoff.scale(body.mass, offset);
+        body.applyImpulse(offset);
+      }
       this.grounded = false;
+      this.jumpBuffer = this.groundGrace = 0;
       this.jumpLock = 0.22;
     } else if (action === 'dash' && this.cooldown === 0 && this.grounded && !this.seated) {
       this.dash = 0.18;
@@ -258,6 +276,14 @@ export class Puppet {
     this.stagger = Math.max(0, this.stagger - dt);
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.jumpLock = Math.max(0, this.jumpLock - dt);
+    this.groundGrace = this.grounded && !this.seated && this.jumpLock === 0
+      ? GROUND_GRACE
+      : Math.max(0, this.groundGrace - dt);
+    if (this.jumpBuffer > 0 && this.grounded) {
+      this.jumpBuffer = 0;
+      this.command('jump', input);
+    }
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     this.dash = Math.max(0, this.dash - dt);
     const moving = Math.hypot(input.x, input.z);
     const braced = this.stagger <= 0.03;

@@ -225,7 +225,7 @@ if (route.mode === 'menu') {
     area.textContent = ring ? '码头练习' : '进入擂台';
     if (ring) {
       canvas.setAttribute('aria-label','松湾码头浮台擂台');
-      document.getElementById('instructions').textContent = '先将对手打下浮台获胜。WASD 或方向键移动，空格跳上低台，再跳过间隙登上高台。J 攻击，K 重推，1、2、3 切换武器。E 拾取，拿到功能饮料后长按 J 五秒获得强化。靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
+      document.getElementById('instructions').textContent = '先将对手打下浮台获胜。WASD 或方向键移动，朝跳台按空格可以直接跳上台面，也可以从低台跳到高台。J 攻击，K 重推，1、2、3 切换武器。E 拾取，拿到功能饮料后长按 J 五秒获得强化。靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
     }
   }
   document.getElementById('instructions').textContent += route.mode === 'solo'
