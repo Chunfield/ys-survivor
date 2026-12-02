@@ -4,6 +4,7 @@ import { CargoNavigation } from '../src/cargo-navigation.mjs';
 import { CAMPAIGN, afterBattle } from '../src/campaign.mjs';
 import { BOOST_FORCE, BOOST_SECONDS, BOOST_SPEED, DrinkDrops, SIP_SECONDS } from '../src/energy.mjs';
 import { makeInput } from '../src/input.mjs';
+import { JET_FUEL_SECONDS } from '../src/jetpack.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
 import { FLOOR_GROUP, STEP, STRIKES, impact } from '../src/ring-physics.mjs';
 import {
@@ -134,6 +135,7 @@ test('five campaign stages start empty-handed, use floor loot and progress only 
     assert.equal(bout.bots.length, i + 1);
     layouts.add(JSON.stringify([stage.weapons, stage.vehicles]));
     assert.equal(Boolean(bout.chair), i >= 2);
+    assert.equal(Boolean(bout.jetpack), i >= 3);
     for (const item of [...stage.weapons, ...stage.vehicles]) {
       assert.ok(Number.isFinite(item.y));
       assert.equal(item.y, floorAt(item.x, item.z, BOUT_SURFACES));
@@ -375,7 +377,7 @@ test('a charged physical wheelchair contact imparts momentum and an off-deck rid
 });
 
 for (const ringControls of [false, true]) test('keyboard and touch holds survive mixed inputs in ' +
-  (ringControls ? 'campaign' : 'practice and online'), (t) => {
+  (ringControls ? 'campaign' : 'online'), (t) => {
   const oldWindow = globalThis.window,
     oldDocument = globalThis.document;
   const win = (globalThis.window = new EventTarget()),
@@ -394,8 +396,8 @@ for (const ringControls of [false, true]) test('keyboard and touch holds survive
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
   });
   const attack = button('attack'),
-    dash = button('dash');
-  const input = makeInput(pad, [attack, dash], () => false, ringControls);
+    dash = button('dash'), jump = button('jump');
+  const input = makeInput(pad, [attack, dash, jump], () => false, ringControls);
   const emit = (target, type, props = {}) =>
     target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), props));
   emit(win, 'keydown', { code: 'KeyF' });
@@ -429,7 +431,77 @@ for (const ringControls of [false, true]) test('keyboard and touch holds survive
   emit(win, 'keydown', { code: 'Space' });
   emit(win, 'keydown', { code: 'Space', repeat: true });
   assert.deepEqual(input.read().commands, ['jump']);
+  assert.equal(input.read().jumpHeld, ringControls);
+  emit(jump, 'pointerdown', { pointerId: 19, button: 0 });
   emit(win, 'keyup', { code: 'Space' });
+  assert.equal(input.read().jumpHeld, ringControls);
+  emit(win, 'pointercancel', { pointerId: 19 });
+  assert.equal(input.read().jumpHeld, false);
+  const practice = makeInput(pad, [jump], () => false, false, true);
+  emit(win, 'keydown', { code: 'KeyF' });
+  emit(win, 'keydown', { code: 'Space' });
+  assert.deepEqual(practice.read().commands, ['ride', 'jump']);
+  assert.equal(practice.read().jumpHeld, true);
+  practice.pause();
+  assert.equal(practice.read().jumpHeld, false);
+  emit(win, 'keyup', { code: 'Space' });
+  emit(jump, 'pointerdown', { pointerId: 20, button: 0 });
+  assert.equal(practice.read().jumpHeld, true);
+  emit(win, 'blur');
+  assert.equal(practice.read().jumpHeld, false);
+});
+
+test('the jetpack flies across the real water gap, lands on the pontoon and shares F with the chair', () => {
+  const bout = startBout(), { you, jetpack, chair } = bout;
+  moveTo(you, jetpack.position.x, jetpack.position.y, jetpack.position.z);
+  ticks(bout, 30);
+  bout.advance({ ...still, commands: ['ride'] }, STEP);
+  assert.equal(jetpack.equipped, true);
+  assert.ok(!you.seated && !chair.rider);
+  moveTo(you, RING_DECK.x1 - 2.3, RING_DECK.y, RING_Z);
+  ticks(bout, 30);
+  bout.advance({ ...still, x: 1, commands: ['jump'], jumpHeld: true }, STEP);
+  const target = (JUMP_ISLAND.x0 + JUMP_ISLAND.x1) / 2;
+  let crossed = false;
+  for (let i = 0; i < 150 && you.player.x < target - 0.9; i++) {
+    bout.advance({ ...still, x: 1, jumpHeld: true }, STEP);
+    if (you.player.x > RING_DECK.x1 && you.player.x < JUMP_ISLAND.x0 && jetpack.thrusting) crossed = true;
+  }
+  ticks(bout, 55, { ...still, jumpHeld: true });
+  assert.ok(crossed && jetpack.fuel < JET_FUEL_SECONDS && you.player.y > JUMP_ISLAND.y + 3);
+  assert.ok(you.player.y < jetpack.ceiling + 0.2);
+  bout.advance({ ...still, commands: ['ride'] }, STEP);
+  assert.equal(jetpack.equipped, true, 'can only take it off after landing');
+  assert.equal(jetpack.thrusting, false);
+  ticks(bout, 120);
+  assert.ok(you.grounded && Math.abs(you.player.y - JUMP_ISLAND.y) < 0.08);
+  assert.equal(bout.phase, 'fight');
+  const parked = chair.body.position;
+  moveTo(you, parked.x + 1.1, RING_DECK.y, parked.z);
+  ticks(bout, 30);
+  bout.advance({ ...still, commands: ['ride'] }, STEP);
+  assert.ok(!jetpack.equipped && !you.seated);
+  moveTo(you, parked.x - 1.1, RING_DECK.y, parked.z);
+  ticks(bout, 30);
+  bout.advance({ ...still, commands: ['ride', 'jump'], jumpHeld: true }, STEP);
+  assert.ok(you.seated && !jetpack.thrusting);
+  bout.reset();
+  assert.ok(!bout.jetpack.equipped && bout.jetpack.fuel === JET_FUEL_SECONDS);
+});
+
+test('holding an empty jetpack over open water still loses the bout', () => {
+  const bout = startBout(), { you, jetpack } = bout;
+  moveTo(you, jetpack.home.x, jetpack.home.y, jetpack.home.z);
+  ticks(bout, 30);
+  bout.advance({ ...still, commands: ['ride'] }, STEP);
+  assert.ok(jetpack.equipped);
+  bout.advance({ ...still, commands: ['jump'], jumpHeld: true }, STEP);
+  ticks(bout, 260, { ...still, jumpHeld: true });
+  moveTo(you, RING_DECK.x0 - 3, you.player.y, RING_Z);
+  ticks(bout, 280, { ...still, jumpHeld: true });
+  assert.equal(jetpack.fuel, 0);
+  assert.ok(you.out && !jetpack.thrusting);
+  assert.equal(bout.winner, 'bot');
 });
 
 test('a stronger hit can disarm the held weapon while the same roll keeps it after a light hit', () => {

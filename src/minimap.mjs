@@ -29,6 +29,12 @@ export function makeMinimap(canvas, surfaces, inRing, showResident = false) {
     for (const item of items) {
       if (item.state !== 'ground') continue;
       const {x,z} = item.marker.position;
+      if (item.kind === 'jetpack') {
+        const cx = px(x), cy = pz(z);
+        ink.fillStyle = '#603b2c'; ink.fillRect(cx-5.5,cy-5,11,10);
+        ink.fillStyle = '#ffab62'; ink.fillRect(cx-4,cy-3.5,3,7); ink.fillRect(cx+1,cy-3.5,3,7);
+        continue;
+      }
       if (item.kind === 'chair') {
         ink.beginPath(); ink.arc(px(x),pz(z),4.7,0,Math.PI*2); ink.fillStyle='#295659'; ink.fill();
         ink.strokeStyle='#9ff5df'; ink.lineWidth=2; ink.stroke();

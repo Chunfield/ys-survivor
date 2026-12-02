@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BOOST_SECONDS } from './energy.mjs';
+import { surfaceAt } from './world.mjs';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const lit = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.18 });
@@ -245,5 +246,68 @@ export function makeChairView(scene) {
       trails.visible = chair.ramming;
       trails.scale.z = 0.7 + chair.charge * 0.8;
     },
+  };
+}
+
+export function makeJetpackView(scene, back, mountY, outfit, calm) {
+  const pack = new THREE.Group(), jets = new THREE.Group();
+  pack.name = 'Jetpack';
+  jets.name = 'Jet exhaust';
+  pack.add(jets);
+  const steel = lit(0x6d8589), graphite = lit(0x293e46), tank = lit(0xe38246), stripe = lit(0xffcf87);
+  const plume = new THREE.MeshBasicMaterial({ color: 0x55e6ee, transparent: true, opacity: 0.74, depthWrite: false });
+  const core = new THREE.MeshBasicMaterial({ color: 0xf2ffda, toneMapped: false });
+  const bottle = new THREE.CylinderGeometry(0.145, 0.145, 0.45, 10);
+  const cap = new THREE.SphereGeometry(0.145, 10, 7);
+  const band = new THREE.CylinderGeometry(0.151, 0.151, 0.058, 10);
+  const nozzle = new THREE.CylinderGeometry(0.105, 0.152, 0.15, 10);
+  piece(pack, new THREE.BoxGeometry(0.48, 0.46, 0.12), graphite, 0, 0, 0.09);
+  for (const side of [-1, 1]) {
+    const x = side * 0.205;
+    piece(pack, bottle, tank, x, 0, 0);
+    piece(pack, cap, steel, x, 0.225, 0).scale.y = 0.72;
+    for (const y of [-0.16, 0.13]) piece(pack, band, stripe, x, y, 0);
+    piece(pack, nozzle, graphite, x, -0.292, 0);
+    piece(pack, new THREE.CylinderGeometry(0.15, 0.15, 0.035, 10), steel, x, -0.36, 0);
+    strut(pack, [x, 0.23, 0.04], [side * 0.13, 0.27, 0.15], 0.029, graphite);
+    piece(jets, new THREE.ConeGeometry(0.123, 0.6, 9), plume, x, -0.3, 0).rotation.z = Math.PI;
+    piece(jets, new THREE.ConeGeometry(0.075, 0.32, 8), core, x, -0.16, 0).rotation.z = Math.PI;
+  }
+  jets.position.y = -0.377;
+  jets.traverse(node => { node.castShadow = false; });
+  const halo = new THREE.Mesh(new THREE.RingGeometry(0.43, 0.49, 30).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffa95d, depthWrite: false, side: THREE.DoubleSide }));
+  halo.name = 'Jetpack pickup';
+  const normal = new THREE.Vector3();
+  scene.add(pack, halo);
+  let worn = false, lastSpot, clock = 0;
+  return (state, dt) => {
+    const equipped = Boolean(state?.equipped);
+    if (equipped !== worn) {
+      worn = equipped;
+      outfit?.setBackVisible?.(!worn);
+      (worn ? back : scene).add(pack);
+      if (worn) {
+        pack.position.set(0, mountY, -0.255);
+        pack.rotation.set(0, 0, 0);
+      }
+      lastSpot = null;
+    }
+    pack.visible = Boolean(state);
+    halo.visible = Boolean(state) && !worn;
+    jets.visible = worn && state.thrusting;
+    if (halo.visible && state.position !== lastSpot) {
+      const { x, y, z } = state.position, s = surfaceAt(x, z, state.surfaces);
+      halo.position.set(x, y + 0.015, z);
+      halo.quaternion.setFromUnitVectors(UP, normal.set(-s.slopeX, 1, -s.slopeZ).normalize());
+      pack.position.copy(halo.position).addScaledVector(normal, 0.38);
+      pack.quaternion.copy(halo.quaternion);
+      pack.rotateY(0.45);
+      lastSpot = state.position;
+    }
+    if (jets.visible) {
+      clock += dt;
+      jets.scale.y = calm ? 1 : 1 + 0.14 * Math.sin(clock * 24);
+    }
   };
 }

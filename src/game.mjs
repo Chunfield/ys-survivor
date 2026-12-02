@@ -36,7 +36,7 @@ async function start(room, ring, stage) {
     }
   });
   const input = makeInput(hud.querySelector('#stick'), hud.querySelectorAll('[data-command]'),
-    () => menu.open || invitation?.open || !session || session.blocked, ring);
+    () => menu.open || invitation?.open || !session || session.blocked, ring, !room);
   const invitation = room ? setupInvite(room, input.reset) : null;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
@@ -127,9 +127,10 @@ async function start(room, ring, stage) {
     } else {
       const midX = (bounds.left + bounds.right) / 2;
       const pan = Math.max(0, (bounds.right - bounds.left) / 2 + 1.15 - camera.right);
-      aim.x += (THREE.MathUtils.clamp(player.x, midX - pan, midX + pan) - aim.x) * smooth;
-      aim.z += (player.z * 0.55 - aim.z) * smooth;
-      aim.y += (GROUND + 0.57 + 0.38 * Math.max(0, player.y - GROUND) - aim.y) * smooth;
+      const flying = session.jetpack?.equipped && !player.grounded;
+      aim.x += ((flying ? player.x : THREE.MathUtils.clamp(player.x, midX - pan, midX + pan)) - aim.x) * smooth;
+      aim.z += (player.z * (flying ? 1 : 0.55) - aim.z) * smooth;
+      aim.y += (GROUND + 0.57 + (flying ? 0.75 : 0.38) * Math.max(0, player.y - GROUND) - aim.y) * smooth;
     }
     if (!calm) water.offset.x = (water.offset.x + 0.012 * dt) % 1;
     placeCamera();
@@ -165,9 +166,11 @@ function setModeName(name) {
   canvas.setAttribute('aria-label', name);
 }
 
+const flightHelp = '靠近喷气背包按 F 穿戴，轻点空格跳跃，长按空格配合方向键飞行。落地松开空格补充燃料，再按 F 可卸下。';
+
 function describeBout(stage) {
   setModeName('战役 · 第 ' + stage.number + ' / ' + CAMPAIGN.length + ' 关 · ' + stage.name);
-  const vehicleHelp = stage.vehicles.length ? '靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。' : '';
+  const vehicleHelp = stage.vehicles.map(v => v.kind === 'jetpack' ? flightHelp : '靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。').join('');
   document.getElementById('instructions').textContent = '将所有对手打下浮台获胜。WASD 或方向键移动，空格跳台。J 攻击，K 重推。点按 E 拾取地面物品，满栏时替换手持武器。长按 E 0.4 秒将手中物品放在脚边。1、2、3 选择已解锁的栏位，再按一次收起。重击和猛烈碰撞更容易击落武器。通关第 2、4 关各解锁一格。拿到饮料后长按 J 五秒获得强化。' +
     vehicleHelp + '按 Esc 暂停或继续。';
 }
@@ -194,7 +197,7 @@ if (route.mode === 'menu') {
       exit.textContent = '返回主菜单';
     } else {
       setModeName('练习模式');
-      document.getElementById('instructions').textContent = '靠近并面向练习假人，点按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。点按 E 拾取地上武器，满栏时替换手持武器。长按 E 0.4 秒将武器放在脚边。数字键选择栏位，再按一次收起。按 Esc 暂停。';
+      document.getElementById('instructions').textContent = '靠近并面向练习假人，点按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。点按 E 拾取地上武器，满栏时替换手持武器。长按 E 0.4 秒将武器放在脚边。数字键选择栏位，再按一次收起。' + flightHelp + '按 Esc 暂停。';
     }
   } else {
     setModeName('联机对战');

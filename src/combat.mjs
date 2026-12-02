@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { START, TARGET, GROUND, PRACTICE_SURFACES, touchesTarget, targetEntry } from './world.mjs';
 import { makeMover } from './motion.mjs';
+import { Jetpack } from './jetpack.mjs';
 import { makeWeapons } from './weapons.mjs';
 import { BRANCH_TIP, SHOVEL_TIP } from './weapon-models.mjs';
 import { advanceBolts, fireBolt, uprightHit } from './bolts.mjs';
@@ -13,6 +14,7 @@ import { ATTACKS as attacks, chantProgress } from './match-rules.mjs';
 
 export function makeCombat(scene, actor, partners, capacity = 1, random = Math.random) {
   const mover = makeMover(START, PRACTICE_SURFACES, [TARGET]), player = mover.player;
+  const jetpack = new Jetpack({ x: START.x - 3.9, z: START.z + 1.35 }, PRACTICE_SURFACES);
   const weapons = makeWeapons(scene, actor.grip, PRACTICE_SURFACES, capacity);
   const target = makePracticeTarget(scene);
   const palm = new THREE.Vector3(), tip = new THREE.Vector3(), lastPalm = new THREE.Vector3(), lastTip = new THREE.Vector3();
@@ -82,7 +84,8 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
       if (command === 'attack' && attack.kind !== 'spellbook' && attacks[attack.kind].duration - attack.elapsed <= 0.14) buffered = true;
       return;
     }
-    if (command === 'attack') beginAttack(input);
+    if (command === 'ride') jetpack.toggle(player, player.grounded, heading);
+    else if (command === 'attack') beginAttack(input);
     else if (command === 'pickup') {
       face(input);
       if (facingDummy()) return 'dummy';
@@ -99,9 +102,10 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
     const advancing = committed && attacks[attack.kind].reach && attack.progress > 0.18;
     const surge = advancing && player.grounded ? 1.5 * Math.sin(attack.progress * Math.PI) : 0;
     disarmCooldown = Math.max(0, disarmCooldown - dt);
-    const { travel, respawned, impact } = mover.step(input, dt, chanting ? 0 : committed ? 0.68 : 1, surge, heading);
+    const { travel, respawned, impact } = mover.step(input, dt, chanting ? 0 : committed ? 0.68 : 1, surge, heading, jetpack);
     if (impact) tryDisarm(0, impact.impulse, impact.x, impact.z);
     if (respawned) {
+      if (jetpack.equipped) jetpack.reset();
       attack = null; buffered = nextLeft = false; heading = -0.13;
       weapons.showEquipped();
     }
@@ -151,6 +155,6 @@ export function makeCombat(scene, actor, partners, capacity = 1, random = Math.r
     drawFireballs(fireballs);
     target.tick(dt);
   }
-  return { player, weapons, act, step, shove, get atDummy() { return facingDummy(); }, get busy() { return attack !== null; },
+  return { player, weapons, jetpack, act, step, shove, get atDummy() { return facingDummy(); }, get busy() { return attack !== null; },
     get charge() { return attack && !attack.released ? chantProgress(attack.kind, attack.progress) : null; } };
 }

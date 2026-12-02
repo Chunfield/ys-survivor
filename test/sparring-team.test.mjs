@@ -10,6 +10,10 @@ import { HEAVY_COOLDOWN, HEAVY_MISS_RECOVERY, STEP } from '../src/ring-physics.m
 import { GROUND, RING_DECK, RING_X, RING_Z, TARGET, seededRandom } from '../src/world.mjs';
 
 const idle = { x: 0, z: 0, commands: [] };
+function steer(from, to) {
+  const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz) || 1;
+  return { ...idle, x: dx / length, z: dz / length };
+}
 function fight(count, live = false) {
   const bout = new RingBout(seededRandom(940), count);
   if (!live) for (const bot of bout.bots) bot.brain.think = () => idle;
@@ -144,10 +148,6 @@ test('a mounted YS can ram a later opponent after the first has been eliminated'
   const spot = { ...b.bot.player };
   overboard(b.bot); step(b);
   move(target, spot.x, spot.y, spot.z);
-  const steer = (from, to) => {
-    const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz) || 1;
-    return { ...idle, x: dx / length, z: dz / length };
-  };
   for (let i = 0; i < 160 && !chair.canMount(you); i++)
     b.advance(steer(you.player, chair.body.position), STEP);
   step(b, ['ride']);
@@ -209,6 +209,42 @@ function sessionFixture(t, options) {
   session.update(STEP, camera, 900, 600);
   return { get, scene, hud, session, camera };
 }
+
+test('the campaign vehicle button, minimap, fuel gauge and worn jetpack follow the same simulation', t => {
+  let bout;
+  const original = RingBout.prototype.advance;
+  t.mock.method(RingBout.prototype, 'advance', function (input, dt) {
+    if (!bout) {
+      bout = this;
+      for (const bot of this.bots) bot.brain.think = () => idle;
+    }
+    return original.call(this, input, dt);
+  });
+  const { get, scene, session, camera } = sessionFixture(t, { stage: CAMPAIGN[3], look: '111' });
+  const tick = (intent = idle) => { session.step(intent, STEP); session.update(STEP, camera, 900, 600); };
+  tick();
+  while (bout.phase === 'ready') tick();
+  const pack = scene.getObjectByName('Jetpack'), exhaust = pack.getObjectByName('Jet exhaust');
+  const bag = scene.getObjectByName('帆布工具包'), use = get('vehicle-action');
+  const target = session.items.find(item => item.kind === 'jetpack').marker.position;
+  assert.ok(bag.visible && pack.parent === scene && !exhaust.visible && get('fuel-readout').hidden);
+  for (let i = 0; use.hidden && i < 150; i++) tick(steer(session.player, target));
+  assert.equal(use.querySelector('.label').textContent, '穿上喷气背包');
+  tick({ ...idle, commands: ['ride'] });
+  assert.equal(pack.parent.name, 'trunk');
+  assert.ok(!bag.visible && !session.items.some(item => item.kind === 'jetpack'));
+  assert.ok(!get('fuel-readout').hidden && get('jet-fuel').value === 100);
+  tick({ ...idle, commands: ['jump'], jumpHeld: true });
+  for (let i = 0; i < 50; i++) tick({ ...idle, jumpHeld: true });
+  assert.ok(exhaust.visible && get('jet-fuel').value < 100 && use.disabled);
+  assert.equal(get('jump-action').querySelector('.label').textContent, '喷射中');
+  tick();
+  assert.ok(!exhaust.visible);
+  for (let i = 0; use.disabled && i < 160; i++) tick();
+  tick({ ...idle, commands: ['ride'] });
+  assert.ok(bag.visible && pack.parent === scene && get('fuel-readout').hidden);
+  assert.equal(session.items.filter(item => item.kind === 'jetpack').length, 1);
+});
 
 test('E at the practice dummy opens a paused, repeatable roster editor and otherwise still picks up weapons', t => {
   const { get, hud } = hudFixture(t), scene = new THREE.Scene();
@@ -391,7 +427,8 @@ test('campaign results retry, advance all five stages in the same scene and rest
   }
   for (const stage of CAMPAIGN) {
     assert.equal(session.peers.length, stage.number);
-    assert.equal(session.items.filter(item => item.kind === 'chair').length, stage.vehicles.length);
+    assert.equal(session.items.filter(item => item.kind === 'chair').length, stage.vehicles.filter(v => v.kind === 'wheelchair').length);
+    assert.equal(session.items.filter(item => item.kind === 'jetpack').length, stage.vehicles.filter(v => v.kind === 'jetpack').length);
     assert.equal(session.items.filter(item => isWeapon(item.kind)).length, stage.weapons.length);
     if (stage.number === 1) {
       result(false);

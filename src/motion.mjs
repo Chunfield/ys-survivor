@@ -1,4 +1,5 @@
 import { START, GROUND, WATER, TARGET, RESIDENT, DOCK_SURFACES, floorAt, blockedAt } from './world.mjs';
+import { JET_AIR_SPEED } from './jetpack.mjs';
 
 const RUN_SPEED = 5.05, JUMP_SPEED = 8.05, GRAVITY = 21, DASH_TIME = 0.18;
 const FOOT_RADIUS = 0.21;
@@ -22,7 +23,7 @@ export function makeMover(spawn = START, surfaces = DOCK_SURFACES, obstacles = [
     cooldown = 0.44;
     if (!p.grounded) airDashUsed = true;
   }
-  function step(input, dt, speedScale, surge, heading) {
+  function step(input, dt, speedScale, surge, heading, jetpack) {
     const oldX = p.x, oldZ = p.z;
     const magnitude = Math.max(1, Math.hypot(input.x, input.z));
     if (jumpBuffer > 0 && (p.grounded || grace > 0)) {
@@ -31,6 +32,13 @@ export function makeMover(spawn = START, surfaces = DOCK_SURFACES, obstacles = [
       p.landing = grace = jumpBuffer = 0;
     }
     jumpBuffer = Math.max(0, jumpBuffer - dt);
+    const throttle = jetpack?.throttle(input.jumpHeld, p.grounded, dt, speedScale === 0) ?? 0;
+    let verticalAcceleration = -GRAVITY;
+    if (throttle > 0) {
+      verticalAcceleration += throttle * jetpack.lift(p.y, p.vy, GRAVITY);
+      p.grounded = false;
+      jumpBuffer = grace = 0;
+    }
     cooldown = Math.max(0, cooldown - dt);
     p.landing = Math.max(0, p.landing - 6.8 * dt);
     if (p.dash > 0) {
@@ -39,10 +47,10 @@ export function makeMover(spawn = START, surfaces = DOCK_SURFACES, obstacles = [
       p.vz = dashZ * dashSpeed;
       p.dash = Math.max(0, p.dash - dt);
     } else {
-      const speed = RUN_SPEED * speedScale;
+      const speed = (throttle > 0 ? JET_AIR_SPEED : RUN_SPEED) * speedScale;
       const wantX = input.x / magnitude * speed, wantZ = input.z / magnitude * speed;
       const dx = wantX - p.vx, dz = wantZ - p.vz;
-      const acceleration = p.grounded ? 54 : (input.x || input.z ? 22 : 6);
+      const acceleration = p.grounded ? 54 : throttle > 0 ? 28 : (input.x || input.z ? 22 : 6);
       const factor = Math.min(1, acceleration * dt / (Math.hypot(dx, dz) || 1));
       p.vx += dx * factor;
       p.vz += dz * factor;
@@ -55,7 +63,7 @@ export function makeMover(spawn = START, surfaces = DOCK_SURFACES, obstacles = [
     }
     const drag = Math.max(0, 1 - 5 * dt);
     pushX *= drag; pushZ *= drag;
-    const nextY = p.grounded ? p.y : p.y + p.vy * dt - GRAVITY * dt * dt / 2;
+    const nextY = p.grounded ? p.y : p.y + p.vy * dt + verticalAcceleration * dt * dt / 2;
     const foot = Math.max(p.y, nextY);
     if (!blockedAt(p.x + dx, p.z, foot, FOOT_RADIUS, undefined, surfaces)) p.x += dx;
     else { contact(Math.abs(dx) / dt, 5.5, -Math.sign(dx), 0); p.vx = 0; }
@@ -77,7 +85,7 @@ export function makeMover(spawn = START, surfaces = DOCK_SURFACES, obstacles = [
     } else {
       p.grounded = false;
       grace = Math.max(0, grace - dt);
-      p.vy -= GRAVITY * dt;
+      p.vy += verticalAcceleration * dt;
       if (p.vy <= 0 && p.y >= floor - 0.115 && nextY <= floor) {
         p.y = floor;
         contact(-p.vy, JUMP_SPEED + 0.8, 0, 0);

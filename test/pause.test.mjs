@@ -100,6 +100,30 @@ test('solo pause freezes the live bout and long-press timers, with no catch-up o
   assert.ok(bout.you.hasDrink && !bout.you.drinking && !bout.you.attack);
 });
 
+test('pausing in flight freezes fuel and momentum, and resuming requires a fresh press to thrust', t => {
+  const { key, pad } = controls(t), bout = new RingBout(seededRandom(615));
+  bout.brain.think = () => ({ x: 0, z: 0, commands: [] });
+  const menu = setupPlayMenu(true, () => { loop.resetTime(); input.pause(); });
+  const input = makeInput(pad, [], () => menu.open || bout.phase !== 'fight', true);
+  const loop = makeFrameLoop(() => menu.paused, dt => bout.advance(input.read(), dt));
+  let now = 0;
+  function frames(n) { for (let i = 0; i < n; i++) loop.frame(now += 1000 / 60); }
+  frames(110);
+  bout.jetpack.position = { ...bout.you.player };
+  key('KeyF'); frames(2); key('KeyF', 'keyup');
+  key('Space'); frames(35);
+  assert.ok(bout.jetpack.thrusting && !bout.you.grounded);
+  const snapshot = () => [bout.jetpack.fuel, bout.you.player.y, bout.you.core.velocity.y];
+  const frozen = snapshot();
+  key('Escape'); frames(180);
+  assert.deepEqual(snapshot(), frozen);
+  key('Escape'); frames(2);
+  assert.equal(bout.jetpack.fuel, frozen[0]);
+  assert.equal(bout.jetpack.thrusting, false);
+  key('Space', 'keyup'); key('Space'); frames(18);
+  assert.ok(bout.jetpack.thrusting && bout.jetpack.fuel < frozen[0]);
+});
+
 test('Escape respects other dialogs, and the online match keeps ticking behind its menu', t => {
   const {get, key} = controls(t);
   let frames = 0;

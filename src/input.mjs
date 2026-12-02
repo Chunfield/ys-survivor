@@ -14,15 +14,16 @@ const shortcuts = new Map([
   ['Digit3', 'slot3'],
 ]);
 
-export function makeInput(pad, buttons, suspended = () => false, ringControls = false) {
+export function makeInput(pad, buttons, suspended = () => false, ringControls = false, vehicles = ringControls) {
   const held = new Set(),
     knob = pad.querySelector('.knob'),
     input = { x: 0, z: 0, commands: [] };
   let queued = [];
   // A key, mouse, and a second touch on the action pad can be held independently.
-  const holds = { attack: new Set(), dash: new Set(), pickup: new Set() };
+  const holds = { attack: new Set(), dash: new Set(), pickup: new Set(), jump: new Set() };
   const keyActions = new Map();
-  const tracksHold = action => action === 'pickup' || action === 'attack' || (ringControls && action === 'dash');
+  const tracksHold = action => action === 'pickup' || action === 'attack' ||
+    (vehicles && action === 'jump') || (ringControls && action === 'dash');
   let pickupButton, pickupStarted = null;
   function clearPickup() {
     if (pickupStarted === null) return;
@@ -70,7 +71,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
     const action = focusedHold ? buttonAction : shortcuts.get(e.code);
     if (
       suspended() ||
-      (!ringControls && (action === 'ride' || action === 'heavy')) ||
+      (!vehicles && action === 'ride') || (!ringControls && action === 'heavy') ||
       (!moves.has(e.code) && !action) ||
       e.altKey ||
       e.ctrlKey ||
@@ -121,6 +122,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
       release('pickup', e.pointerId, type === 'pointercancel');
       release('attack', e.pointerId, type === 'pointercancel');
       release('dash', e.pointerId);
+      release('jump', e.pointerId);
     });
   function recenter() {
     pointer = null;
@@ -134,6 +136,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
     keyActions.clear();
     holds.attack.clear();
     holds.dash.clear();
+    holds.jump.clear();
     holds.pickup.clear();
     clearPickup();
     queued = cancel ? ['cancelHold'] : [];
@@ -174,9 +177,10 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
   return {
     reset,
     pause() {
-      // A drop requires a fresh press after the menu. Movement and attack can resume if still held.
+      // Dropping and thrust require a fresh press after closing a menu.
       queued = [];
       holds.pickup.clear();
+      holds.jump.clear();
       clearPickup();
       recenter();
     },
@@ -190,6 +194,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
       input.z = az + Number(down) - Number(up);
       input.attackHeld = holds.attack.size > 0;
       input.dashHeld = holds.dash.size > 0;
+      input.jumpHeld = holds.jump.size > 0;
       updatePickup();
       input.commands = queued;
       queued = [];

@@ -3,6 +3,7 @@ import { BOUT_SURFACES, RING_DECK, SPARRING_PADS, boundsOf } from './world.mjs';
 import { afterBattle, campaignStage, readUnlockedSlots, rewardWeaponSlots } from './campaign.mjs';
 import { RingBout, edgeDistance } from './ring-bout.mjs';
 import { makeRingView } from './ring-view.mjs';
+import { makeVehicleHud } from './vehicle-hud.mjs';
 import { WEAPONS } from './weapons.mjs';
 import { groundPickupLabel, makePickupPrompt, makeWeaponBelt, showAttackAction } from './weapon-belt.mjs';
 import { chantProgress } from './match-rules.mjs';
@@ -39,12 +40,11 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
       labels.push(node);
     }
     for (let i = bout.botCount; i < labels.length; i++) labels[i].hidden = true;
-    hud.querySelector('.movement').textContent = '空格跳台 · 点按 E 拾取 · 长按 E 放下' + (bout.chair ? ' · F 上下车' : '');
+    hud.querySelector('.movement').textContent = '空格跳台 · 点按 E 拾取 · 长按 E 放下' + (bout.jetpack ? ' · F 使用载具' : bout.chair ? ' · F 上下车' : '');
     byId('map').setAttribute('aria-label', '浮台。箭头是 YS，彩色圆点是' + opponent +
-      '，黄色圆点是武器，绿色菱形是功能饮料。' + (bout.chair ? '青色车轮是轮椅。' : ''));
+      '，黄色圆点是武器，绿色菱形是功能饮料。' + (bout.chair ? '青色车轮是轮椅。' : '') + (bout.jetpack ? '橙色双罐是喷气背包。' : ''));
   }
-  const ride = byId('chair-action'),
-    rideName = ride.querySelector('.label'),
+  const vehicleHud = makeVehicleHud(hud),
     dash = byId('dash-action'),
     dashName = dash.querySelector('.label'),
     jump = byId('jump-action');
@@ -100,6 +100,7 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
       for (const can of bout.drinks.cans)
         items.push({ kind: 'drink', state: 'ground', marker: { position: can } });
       if (bout.chair && !bout.chair.rider) items.push({ kind: 'chair', state: 'ground', marker: bout.chair.body });
+      if (bout.jetpack && !bout.jetpack.equipped) items.push({ kind: 'jetpack', state: 'ground', marker: bout.jetpack });
       return items;
     },
     get peers() {
@@ -116,7 +117,8 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
       for (const bot of bout.activeBots) frameBounds.expandByPoint(bot.core.position);
       frameBounds.getCenter(aim);
       aim.x = THREE.MathUtils.clamp(aim.x, bounds.left + 1.15, bounds.right - 1.15);
-      aim.y = THREE.MathUtils.clamp(aim.y - 0.2, RING_DECK.y + 0.63, RING_DECK.y + 2.65);
+      const top = bout.jetpack?.equipped ? bout.jetpack.ceiling + 0.65 : RING_DECK.y + 2.65;
+      aim.y = THREE.MathUtils.clamp(aim.y - 0.2, RING_DECK.y + 0.63, top);
       aim.z = THREE.MathUtils.clamp(aim.z, RING_DECK.z0 + 0.6, RING_DECK.z1 - 0.6);
       const { min, max } = frameBounds;
       return Math.max(
@@ -177,9 +179,10 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput, look, bot
         const heldName = drinkInHand ? '功能饮料' : f.weapon === 'fist' ? '' : WEAPONS[f.weapon].name;
         showPickup(tap, heldName, !!available);
       } else showPickup();
-      ride.hidden = !fighting || (!f.seated && !bout.chair?.canMount(f));
-      ride.disabled = f.seated && !bout.chair.exitPoint(bout.activeBots);
-      setText(rideName, f.seated ? '下车' : '坐上轮椅');
+      const vehicle = fighting ? bout.vehicleInReach() : null;
+      const canUse = vehicle && (vehicle === bout.jetpack ? !locked && vehicle.canToggle(f.player, f.grounded) :
+        !f.seated || Boolean(vehicle.exitPoint(bout.activeBots)));
+      vehicleHud(fighting ? bout.jetpack : null, vehicle, canUse);
       jump.disabled = f.seated || f.heavyRecovery > 0 || f.chanting;
       dash.disabled = f.chanting;
       setText(dashName, f.seated ? '长按冲撞' : '短冲');

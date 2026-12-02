@@ -5,7 +5,7 @@ import { WEAPONS, WEAPON_KINDS, chantProgress } from './match-rules.mjs';
 import { makeBoltFlight, makeBoltPins } from './bolt-view.mjs';
 import { makeChantView, makeFireballView } from './fireball-view.mjs';
 import { LIMBS, STEP, STRIKES } from './ring-physics.mjs';
-import { canModel, makeEnergyAura, makeChairView } from './ring-props.mjs';
+import { canModel, makeEnergyAura, makeChairView, makeJetpackView } from './ring-props.mjs';
 import { makeWearer } from './accessories.mjs';
 
 const clamp = THREE.MathUtils.clamp,
@@ -252,7 +252,7 @@ export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) 
     models = { ...weaponModels(), drink: canModel() },
     you = doll(scene, pieces, null, models, calm),
     bots = [], cans = new Map();
-  let chairView;
+  let chairView, drawPack;
   function configure(count, vehicle) {
     while (bots.length < count) bots.push(doll(scene, pieces, SPARRING_PADS[bots.length].color, models, calm));
     bots.forEach((bot, i) => { bot.root.visible = i < count; });
@@ -307,6 +307,8 @@ export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) 
       you.sync(bout.you, blend, clock);
       bout.bots.forEach((bot, i) => bots[i].sync(bot, blend, clock));
       if (chairView && bout.chair) chairView.update(bout.chair, blend);
+      if (bout.jetpack && !drawPack) drawPack = makeJetpackView(scene, you.bones.trunk, 1.06 - LIMBS[0].center[1], you.outfit, calm);
+      drawPack?.(bout.jetpack, dt);
       syncWeapons(bout.groundWeapons);
       flights(bout.bolts);
       drawFireballs(bout.fireballs);
@@ -359,6 +361,7 @@ export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) 
     },
     reset(count = botCount, vehicle = hasChair) {
       configure(count, vehicle);
+      drawPack?.(null, 0);
       shake = 0;
       sparks.clear();
     },

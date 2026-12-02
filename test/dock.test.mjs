@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { makeMover } from '../src/motion.mjs';
 import { makeCombat } from '../src/combat.mjs';
+import { JET_FUEL_SECONDS } from '../src/jetpack.mjs';
 import { makePracticePartners } from '../src/practice.mjs';
 import { START, GROUND, RESIDENT, PRACTICE_SURFACES, BOUT_SURFACES, JUMP_ISLAND, dropAtFeet, floorAt, surfaceAt } from '../src/world.mjs';
 
@@ -29,6 +30,49 @@ test('the cargo ramp and bridge are walkable, the open channel requires a jump',
 });
 
 const still = { x: 0, z: 0, commands: [] };
+
+test('practice flight steers in both axes, spends only airborne thrust time and refuels on the ground', () => {
+  const actor = { root: new THREE.Group(), grip: new THREE.Group(), leftPalm: new THREE.Group(), tick() {} };
+  const combat = makeCombat(new THREE.Scene(), actor), { player, jetpack } = combat;
+  const advance = (frames, input = {}) => {
+    for (let i = 0; i < frames; i++) combat.step({ ...still, ...input }, 1 / 60);
+  };
+  combat.act('ride', still);
+  assert.equal(jetpack.equipped, false);
+  Object.assign(player, jetpack.home);
+  combat.act('ride', still);
+  assert.equal(jetpack.equipped, true);
+  combat.act('jump', still);
+  advance(5, { jumpHeld: true });
+  assert.ok(player.y > GROUND && jetpack.fuel === JET_FUEL_SECONDS);
+  advance(90);
+  assert.ok(player.grounded);
+  combat.act('jump', still);
+  advance(48, { jumpHeld: true, x: 1 });
+  assert.ok(jetpack.thrusting && player.y > GROUND + 2.5 && player.x > jetpack.home.x + 2);
+  const z = player.z;
+  advance(35, { jumpHeld: true, z: -1 });
+  assert.ok(player.z < z - 1.8 && player.y < jetpack.ceiling + 0.25);
+  const airborneFuel = jetpack.fuel;
+  advance(22);
+  assert.ok(!jetpack.thrusting && !player.grounded && player.vy < 0);
+  assert.equal(jetpack.fuel, airborneFuel);
+  advance(330, { jumpHeld: true });
+  assert.ok(player.grounded && !jetpack.thrusting && jetpack.fuel === 0);
+  advance(60);
+  assert.ok(Math.abs(jetpack.fuel - 0.5) < 1e-6);
+  const remaining = jetpack.fuel;
+  combat.act('ride', still);
+  assert.ok(!jetpack.equipped && jetpack.position.y === floorAt(jetpack.position.x, jetpack.position.z, PRACTICE_SURFACES));
+  combat.act('ride', still);
+  assert.ok(jetpack.equipped && jetpack.fuel === remaining);
+  advance(430);
+  assert.equal(jetpack.fuel, JET_FUEL_SECONDS);
+  Object.assign(player, { x: 40, vy: -4, grounded: false });
+  advance(120);
+  assert.ok(!jetpack.equipped && player.grounded);
+  assert.deepEqual(jetpack.position, jetpack.home);
+});
 
 test('foot drops stay on the current platform at a ledge and sit flush with ramps', () => {
   const edge = { x: JUMP_ISLAND.x1 - 0.02, z: (JUMP_ISLAND.z0 + JUMP_ISLAND.z1) / 2 };

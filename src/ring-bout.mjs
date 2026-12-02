@@ -7,6 +7,7 @@ import { CROSSBOW_FIRE_RATE_SCALE, WEAPONS } from './match-rules.mjs';
 import { stageCapacity } from './campaign.mjs';
 import { DrinkDrops } from './energy.mjs';
 import { Wheelchair } from './wheelchair.mjs';
+import { Jetpack } from './jetpack.mjs';
 import { CargoNavigation } from './cargo-navigation.mjs';
 import {
   FLOOR_GROUP,
@@ -185,6 +186,8 @@ export class RingBout {
     this.groundWeapons = [...(this.stage?.weapons ?? [])];
     const parking = this.stage?.vehicles.find(v => v.kind === 'wheelchair');
     this.chair = !this.stage || parking ? new Wheelchair(world, parking) : null;
+    const packSpawn = stage ? stage.vehicles.find(v => v.kind === 'jetpack') : { x: RING_X - 2.2, z: RING_Z - 3.15 };
+    this.jetpack = packSpawn ? new Jetpack(packSpawn, BOUT_SURFACES) : null;
     this.projectiles = [];
     this.bolts = [];
     this.fireballs = [];
@@ -203,8 +206,25 @@ export class RingBout {
       this.carry -= STEP;
       // Preserve a short tap across render frames and across hit-stop.
       const commands = this.pause > 0 ? [] : this.pending.splice(0);
-      this.tick({ x: input.x, z: input.z, attackHeld: input.attackHeld, dashHeld: input.dashHeld, commands });
+      this.tick({ x: input.x, z: input.z, attackHeld: input.attackHeld, dashHeld: input.dashHeld,
+        jumpHeld: input.jumpHeld, commands });
     }
+  }
+  vehicleInReach() {
+    const f = this.you, p = f.player;
+    if (f.seated) return this.chair;
+    if (this.jetpack?.equipped) return this.jetpack;
+    const chair = this.chair?.canMount(f) ? this.chair : null;
+    if (f.locked || !this.jetpack?.canToggle(p, f.grounded)) return chair;
+    if (chair && Math.hypot(p.x - chair.body.position.x, p.z - chair.body.position.z) < this.jetpack.distanceTo(p)) return chair;
+    return this.jetpack;
+  }
+  useVehicle() {
+    const vehicle = this.vehicleInReach(), f = this.you;
+    if (!vehicle) return;
+    if (vehicle === this.jetpack) {
+      if (!f.locked) vehicle.toggle(f.player, f.grounded, f.heading);
+    } else vehicle.toggle(f, this.activeBots);
   }
   nearestPickup(fighter, includeFull = false) {
     const feet = fighter.player, room = includeFull || !fighter.inventory.full || fighter.inventory.selected >= 0;
@@ -400,6 +420,7 @@ export class RingBout {
     else if (Math.abs(playerCrossing - lastBotCrossing) < 0.03) this.winner = 'draw';
     else this.winner = playerCrossing < lastBotCrossing ? 'bot' : 'you';
     this.phase = 'result';
+    this.jetpack?.cutEngine();
     this.timer = 0.5;
     this.pending.length = 0;
     this.fireballs.length = 0;
@@ -431,12 +452,12 @@ export class RingBout {
       for (const cmd of intent.commands) {
         if (cmd === 'pickup') this.pickUp(f);
         else if (cmd === 'discard') this.discard(f);
-        else if (cmd === 'ride' && f === this.you) this.chair?.toggle(f, this.activeBots);
+        else if (cmd === 'ride' && f === this.you) this.useVehicle();
         else f.command(cmd, intent);
       }
       if (active) f.drinkStep(intent.attackHeld, STEP);
       if (f === this.you) this.chair?.drive(intent, STEP);
-      f.drive(intent, STEP);
+      f.drive(intent, STEP, active && f === this.you ? this.jetpack : null);
       f.incomingVelocity.copy(f.core.velocity);
     }
     for (const item of this.projectiles) item.incoming.copy(item.body.velocity);

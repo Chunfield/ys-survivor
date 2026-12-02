@@ -380,7 +380,7 @@ export function makeWearer(body, bones) {
     if (bones) offset.sub(parent.position);
     return { parent, offset, model: null };
   });
-  let worn = ORIGINAL_LOOK;
+  let worn = ORIGINAL_LOOK, backVisible = true;
   function wear(raw) {
     const code = normalizeLook(raw);
     if (code === worn) return;
@@ -391,6 +391,7 @@ export function makeWearer(body, bones) {
       slot.model = choice ? modelFor(mounts[i].models[choice - 1]).clone() : null;
       if (slot.model) {
         slot.model.name = LOOK_SLOTS[i].items[choice];
+        if (i === 2) slot.model.visible = backVisible;
         slot.model.position.copy(slot.offset);
         slot.parent.add(slot.model);
       }
@@ -399,6 +400,10 @@ export function makeWearer(body, bones) {
   }
   return {
     wear,
+    setBackVisible(visible) {
+      backVisible = visible;
+      if (slots[2].model) slots[2].model.visible = visible;
+    },
     get labelLift() { return headwear[Number(worn[0]) - 1]?.labelLift ?? 0; },
     get previewFraming() { return headwear[Number(worn[0]) - 1]?.preview ?? defaultPreview; },
   };

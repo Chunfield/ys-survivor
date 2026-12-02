@@ -235,14 +235,17 @@
       </div>
       <div id="stick" aria-label="拖动摇杆移动"><span class="knob"></span></div>
       <div class="controls">
-        <button type="button" class="action" id="chair-action" data-command="ride" aria-keyshortcuts="F" hidden><kbd aria-hidden="true">F</kbd><span class="label">坐上轮椅</span></button>
+        <button type="button" class="action" id="vehicle-action" data-command="ride" aria-keyshortcuts="F" hidden><kbd aria-hidden="true">F</kbd><span class="label">使用载具</span></button>
         <button type="button" class="action" id="pickup" data-command="pickup" aria-keyshortcuts="E" hidden>
           <span class="interact-key" aria-hidden="true"><kbd>E</kbd></span>
           <span class="interact-copy"><span class="label">拾取</span><small class="hold-hint" hidden></small></span>
         </button>
+        <div id="fuel-readout" title="落地后松开飞行键补充燃料" hidden>
+          <label for="jet-fuel">喷气燃料</label><progress id="jet-fuel" max="100" value="100"></progress><span id="fuel-value">100%</span>
+        </div>
         <div class="maneuvers">
           <button type="button" class="action" id="dash-action" data-command="dash" aria-keyshortcuts="Shift"><kbd aria-hidden="true">Shift</kbd><span class="label">短冲</span></button>
-          <button type="button" class="action" id="jump-action" data-command="jump" aria-keyshortcuts="Space"><kbd aria-hidden="true">空格</kbd>跳跃</button>
+          <button type="button" class="action" id="jump-action" data-command="jump" aria-keyshortcuts="Space"><kbd aria-hidden="true">空格</kbd><span class="label">跳跃</span></button>
         </div>
         <button type="button" class="action" id="ring-heavy" data-command="heavy" aria-keyshortcuts="K" hidden><kbd aria-hidden="true">K</kbd><span class="label">重推</span></button>
         <button type="button" class="action" id="attack" data-command="attack" aria-keyshortcuts="J"><kbd aria-hidden="true">J</kbd><span class="label">轻拳</span></button>

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { readUnlockedSlots } from './campaign.mjs';
 import { makeCombat } from './combat.mjs';
 import { makePracticePartners } from './practice.mjs';
+import { makeJetpackView } from './ring-props.mjs';
+import { makeVehicleHud } from './vehicle-hud.mjs';
 import { WEAPONS } from './weapons.mjs';
 import { groundPickupLabel, makePickupPrompt, makeWeaponBelt, showAttackAction } from './weapon-belt.mjs';
 import { GROUND, SPARRING_PADS, TARGET } from './world.mjs';
@@ -28,7 +30,7 @@ function makeHud(hud, combat) {
   };
 }
 
-export function makePracticeSession({ scene, actor, createActor, hud, resetInput, resetTime, look }) {
+export function makePracticeSession({ scene, actor, createActor, hud, resetInput, resetTime, look, calm }) {
   actor.outfit.wear(look);
   const byId = id => document.getElementById(id);
   const labels = [[actor, byId('ys-label')]];
@@ -46,6 +48,9 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
     return doll;
   });
   const combat = makeCombat(scene, actor, partners, readUnlockedSlots()), drawHud = makeHud(hud, combat);
+  const { jetpack, player } = combat;
+  const drawPack = makeJetpackView(scene, actor.body, 1.06, actor.outfit, calm);
+  const vehicleHud = makeVehicleHud(hud);
   const screen = new THREE.Vector3();
   const dummyLabel = byId('practice-label'), dialog = byId('sparring-dialog');
   const minus = byId('sparring-minus'), plus = byId('sparring-plus'), stop = byId('sparring-stop');
@@ -91,11 +96,14 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
       'px,' + Math.round((1 - screen.y) * height / 2) + 'px) translate(-50%,-100%)';
   }
   setCount(0);
-  hud.querySelector('.movement').textContent = '靠近假人点按 E 设置陪练';
+  hud.querySelector('.movement').textContent = '靠近假人点按 E 设置陪练 · F 穿脱喷气背包';
   byId('resident-label').hidden = true;
-  byId('map').setAttribute('aria-label', '练习场。箭头是 YS，彩色圆点是陪练，黄色圆点是地上的武器。');
+  byId('map').setAttribute('aria-label', '练习场。箭头是 YS，彩色圆点是陪练，黄色圆点是武器，橙色双罐是喷气背包。');
   return {
-    player: combat.player, items: combat.weapons.items,
+    player, jetpack,
+    get items() {
+      return jetpack.equipped ? combat.weapons.items : [...combat.weapons.items, { kind: 'jetpack', state: 'ground', marker: jetpack }];
+    },
     get blocked() { return dialog.open; },
     get paused() { return dialog.open; },
     get peers() { return partners.active.map(partner => partner.player); },
@@ -129,6 +137,9 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
         placeLabel(tag, camera, width, height);
       }
       drawHud(combat.atDummy, partners.active.length);
+      const canUse = !combat.busy && jetpack.canToggle(player, player.grounded);
+      vehicleHud(jetpack, jetpack.equipped || canUse ? jetpack : null, canUse);
+      drawPack(jetpack, dt);
     },
   };
 }

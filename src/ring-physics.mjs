@@ -1,6 +1,7 @@
 import { Body, Box, ConeTwistConstraint, Quaternion, Sphere, Vec3, World } from 'cannon-es';
 import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floorAt } from './world.mjs';
 import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
+import { JET_AIR_SPEED } from './jetpack.mjs';
 import { SLOT_COMMANDS, WeaponInventory, isWeapon } from './inventory.mjs';
 import { ATTACKS, BOLT_IMPACT_GAIN, FIREBALL } from './match-rules.mjs';
 
@@ -323,7 +324,7 @@ export class Puppet {
     }
   }
 
-  drive(input, dt) {
+  drive(input, dt, jetpack) {
     if (this.chanting && (!input.attackHeld || (!this.grounded && this.groundGrace <= 0))) this.finishAttack();
     this.disarmCooldown = Math.max(0, this.disarmCooldown - dt);
     this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
@@ -351,13 +352,22 @@ export class Puppet {
       );
     }
     const attack = this.attack;
+    const blocked = this.seated || this.chanting || this.heavyRecovery > 0 || attack?.kind === 'heavy' ||
+      this.stagger > 0.08 || this.upright < 0.52;
+    const throttle = jetpack?.throttle(input.jumpHeld, this.grounded, dt, blocked) ?? 0;
+    if (throttle > 0) {
+      const lift = throttle * jetpack.lift(this.player.y, this.core.velocity.y, -this.core.world.gravity.y);
+      // Accelerate the whole articulated doll without cancelling impulses or moving it through colliders.
+      for (const body of Object.values(this.parts)) body.force.y += body.mass * lift;
+      this.jumpBuffer = this.groundGrace = 0;
+    }
     if (attack) attack.age += dt;
     const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
     const windEnd = attack?.kind === 'heavy' ? 0.42 : attack?.kind === 'shovel' ? 0.36 : 0.29;
     const swing = smooth(windEnd - 0.04, windEnd + 0.23, t) * (1 - smooth(0.75, 1, t));
     const wind = smooth(0, windEnd - 0.09, t) * (1 - smooth(windEnd - 0.04, windEnd + 0.16, t));
     const fatigue = clamp(1 - this.stagger * 2.4, 0.06, 1);
-    const speed = (this.chanting ? 0 : this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 :
+    const speed = (throttle > 0 ? JET_AIR_SPEED : this.chanting ? 0 : this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 :
       attack && attack.kind !== 'crossbow' ? 2.45 : 4.65) * this.speedScale;
     let ax = input.x / Math.max(1, moving),
       az = input.z / Math.max(1, moving);
@@ -365,7 +375,7 @@ export class Puppet {
       ax = Math.sin(this.heading);
       az = Math.cos(this.heading);
     }
-    const grip = (braced ? 1 : 0.08) * (this.grounded ? 1 : 0.32);
+    const grip = (braced ? 1 : 0.08) * (this.grounded ? 1 : 0.32 + 0.65 * throttle);
     const v = this.core.velocity;
     driveForce.set(ax * speed - v.x, 0, az * speed - v.z);
     if (this.chanting) {
@@ -381,8 +391,8 @@ export class Puppet {
       attack.lunged = true;
     }
     this.phase += dt * Math.min(14, Math.hypot(v.x, v.z) * 3.2);
-    const gait = Math.sin(this.phase) * Math.min(1, moving) * (attack && attack.kind !== 'crossbow' ? 0.33 : 1);
-    const pitch = this.heavyRecovery > 0 ? 0.28 : this.dash > 0 ? 0.2 : attack?.kind === 'heavy' ? -0.15 * wind + 0.35 * swing : 0.07 * moving;
+    const gait = Math.sin(this.phase) * Math.min(1, moving) * (1 - throttle) * (attack && attack.kind !== 'crossbow' ? 0.33 : 1);
+    const pitch = this.heavyRecovery > 0 ? 0.28 : this.dash > 0 ? 0.2 : attack?.kind === 'heavy' ? -0.15 * wind + 0.35 * swing : (0.07 + 0.13 * throttle) * Math.min(1, moving);
     desired.setFromEuler(pitch, this.heading, 0, 'YXZ');
     poseMuscle(this.core, desired, 193 * fatigue, 20 * (0.26 + 0.74 * fatigue));
     for (const part of LIMBS.slice(1)) {
@@ -391,6 +401,7 @@ export class Puppet {
         rz = 0;
       if (part.id.endsWith('Arm')) {
         rx = this.seated ? -0.62 : -0.22 + part.side * gait * 0.37;
+        rz = part.side * throttle * 0.33;
         if (this.drinking && part.id === 'rightArm') {
           rx = -2.32;
           ry = 0.48;
@@ -419,7 +430,7 @@ export class Puppet {
           ry = attack.kind === 'branch' ? -0.85 * wind + 1.23 * swing : -part.side * 0.18 * swing;
         } else if (attack) rx -= 0.52 * wind;
       } else if (part.id.endsWith('Leg')) {
-        rx = this.seated ? -1.36 : -part.side * gait * 0.51 + (!this.grounded ? 0.24 * part.side : 0);
+        rx = this.seated ? -1.36 : -part.side * gait * 0.51 + (!this.grounded ? 0.24 * part.side : 0) + 0.22 * throttle;
       } else rx = this.drinking ? -0.17 : -pitch * 0.65;
       local.setFromEuler(rx, ry, rz, 'YXZ');
       this.core.quaternion.mult(local, desired);

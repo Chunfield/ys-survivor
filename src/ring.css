@@ -187,7 +187,7 @@
 .powered #energy-meter::-webkit-progress-value {
   background: #f3cc60;
 }
-#chair-action {
+#vehicle-action {
   background: #355f61;
   border-color: #9cd1c4;
   color: #eff8df;
@@ -196,12 +196,27 @@
   border-color: #a9dacd;
   background: linear-gradient(90deg, #54867a var(--charge, 0%), #304d4d var(--charge, 0%));
 }
+#fuel-readout {
+  display:flex; align-items:center; gap:7px; padding:4px 7px;
+  border:1px solid #aab8a5; border-radius:4px; background:#233e43ef; color:#f7e7c8;
+  font-size:12px; font-variant-numeric:tabular-nums; pointer-events:none;
+}
+#jet-fuel {
+  width:55px; height:6px; border:0; border-radius:4px; overflow:hidden;
+  background:#526360; accent-color:#77ddcf; color:#77ddcf;
+}
+#jet-fuel::-webkit-progress-bar { background:#526360; }
+#jet-fuel::-webkit-progress-value { background:currentColor; }
+#jet-fuel::-moz-progress-bar { background:currentColor; }
+#fuel-readout.low #jet-fuel { accent-color:#ffa063; color:#ffa063; }
+#fuel-value { min-width:3.2ch; text-align:right; }
 #attack.chanting {
   border-color: #ffbf67;
   background: linear-gradient(90deg, #a24424 var(--chant), #4b302c var(--chant));
   color: #fff4d8;
 }
 #attack,
+#jump-action,
 #dash-action {
   touch-action: none;
   -webkit-touch-callout: none;
@@ -219,10 +234,10 @@
   }
 }
 @media (max-height: 470px) {
-  .controls:has(#chair-action:not([hidden])) {
+  .controls:has(#vehicle-action:not([hidden])) {
     gap: 3px;
   }
-  .controls:has(#chair-action:not([hidden])) .action {
+  .controls:has(#vehicle-action:not([hidden])) .action {
     min-height: 32px;
   }
 }
