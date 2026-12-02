@@ -12,7 +12,7 @@ import { makeResident } from './resident.mjs';
 import { makeOnlineSession } from './match-client.mjs';
 import { makeRingSession } from './ring-session.mjs';
 import { setupInvite } from './match-invite.mjs';
-import { gameRoute, menuURL, setupMenu, setupPlayMenu } from './menu.mjs';
+import { gameRoute, menuURL, soloURL, setupMenu, setupPlayMenu } from './menu.mjs';
 
 const canvas = document.querySelector('#game'), status = document.querySelector('#status');
 
@@ -74,7 +74,7 @@ function makePracticeSession({ scene, actor, resident, hud, resetInput }) {
   };
 }
 
-async function start(room, ring) {
+async function start(room, ring, botCount) {
   const hud = document.querySelector('#hud');
   let session;
   const loop = makeFrameLoop(() => document.hidden || menu.paused, advanceFrame);
@@ -127,7 +127,7 @@ async function start(room, ring) {
   npcSource.remove();
   if (!ring) scene.add(actor.root);
   const createSession = room ? makeOnlineSession : ring ? makeRingSession : makePracticeSession;
-  session = createSession({ scene, actor, createActor, resident, hud, room, calm, resetInput: input.reset });
+  session = createSession({ scene, actor, createActor, resident, hud, room, calm, botCount, resetInput: input.reset });
   const { player } = session;
   const minimap = makeMinimap(hud.querySelector('#map'), ring ? BOUT_SURFACES : surfaces, ring);
   const aim = new THREE.Vector3(START.x, GROUND + 0.47, START.z * 0.17);
@@ -213,6 +213,7 @@ if (route.mode === 'menu') {
   setupMenu(location.href);
 } else {
   const practice = route.mode === 'solo' && new URL(location.href).searchParams.get('area') === 'dock';
+  const botCount = new URL(location.href).searchParams.get('bots');
   const ring = route.mode === 'solo' && !practice;
   const modeName = ring ? '单人 · 浮台擂台' : practice ? '单人 · 码头练习' : '联机对战';
   document.title = 'YS Survivor · ' + modeName;
@@ -221,11 +222,13 @@ if (route.mode === 'menu') {
   document.getElementById('play-mode').textContent = modeName;
   if (route.mode === 'solo') {
     const area = document.getElementById('solo-area-link');
-    area.hidden = false; area.href = ring ? '?mode=solo&area=dock' : '?mode=solo';
+    const destination = soloURL(location.href, botCount);
+    if (ring) destination.searchParams.set('area', 'dock');
+    area.hidden = false; area.href = destination.href;
     area.textContent = ring ? '码头练习' : '进入擂台';
     if (ring) {
       canvas.setAttribute('aria-label','松湾码头浮台擂台');
-      document.getElementById('instructions').textContent = '先将对手打下浮台获胜。WASD 或方向键移动，朝跳台按空格可以直接跳上台面，也可以从低台跳到高台。J 攻击，K 重推，1、2、3 切换武器。E 拾取，拿到功能饮料后长按 J 五秒获得强化。靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
+      document.getElementById('instructions').textContent = '将全部陪练打下浮台获胜。WASD 或方向键移动，朝跳台按空格起跳。J 攻击，站稳时按 K 重推，推空后需要收招。1、2、3 切换武器。E 拾取，拿到功能饮料后长按 J 五秒获得强化。靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
     }
   }
   document.getElementById('instructions').textContent += route.mode === 'solo'
@@ -233,7 +236,7 @@ if (route.mode === 'menu') {
   for (const link of document.querySelectorAll('[data-menu-link]')) link.href = menuURL(location.href).href;
   canvas.hidden = false;
   status.hidden = false;
-  start(route.room,ring).catch(error => {
+  start(route.room,ring,botCount).catch(error => {
     console.error(error);
     status.textContent = '场景未能加载。请使用支持 WebGL 2 的浏览器，并启用硬件加速后重新打开。';
     status.hidden = false;

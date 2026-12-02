@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOUT_SURFACES, floorAt } from './world.mjs';
+import { BOUT_SURFACES, SPARRING_PADS, floorAt } from './world.mjs';
 import { branchModel, BRANCH_TIP, stoneModel } from './weapons.mjs';
 import { LIMBS, STEP, STRIKES } from './ring-physics.mjs';
 import { canModel, makeEnergyAura, makeChairView } from './ring-props.mjs';
@@ -55,11 +55,11 @@ function skinSource(actor) {
   return pieces;
 }
 
-function doll(scene, pieces, plain, canTemplate, calm) {
+function doll(scene, pieces, clayColor, canTemplate, calm) {
   const root = new THREE.Group(),
     bones = {};
-  const clay = plain
-    ? new THREE.MeshStandardMaterial({ color: 0xe18c65, roughness: 0.92, flatShading: true })
+  const clay = clayColor
+    ? new THREE.MeshStandardMaterial({ color: clayColor, roughness: 0.92, flatShading: true })
     : null;
   const list = LIMBS.map((part) => {
     const bone = new THREE.Bone();
@@ -83,13 +83,13 @@ function doll(scene, pieces, plain, canTemplate, calm) {
   const skeleton = new THREE.Skeleton(list);
   for (const piece of pieces) {
     const mesh = new THREE.SkinnedMesh(piece.geometry, clay ?? piece.material);
-    mesh.name = plain ? 'Clay sparring doll' : 'YS';
+    mesh.name = clay ? 'Clay sparring doll' : 'YS';
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     root.add(mesh);
     mesh.bind(skeleton, new THREE.Matrix4());
   }
-  if (plain) {
+  if (clay) {
     const eyes = new THREE.SphereGeometry(0.032, 7, 5),
       ink = new THREE.MeshLambertMaterial({ color: 0x403c39 });
     for (const x of [-0.105, 0.105]) {
@@ -106,7 +106,7 @@ function doll(scene, pieces, plain, canTemplate, calm) {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.41, 0.455, 36),
     new THREE.MeshBasicMaterial({
-      color: plain ? 0xff9e79 : 0xffe3a3,
+      color: clayColor ?? 0xffe3a3,
       transparent: true,
       opacity: 0.87,
       depthWrite: false,
@@ -119,6 +119,8 @@ function doll(scene, pieces, plain, canTemplate, calm) {
     bones,
     root,
     sync(fighter, blend, time) {
+      root.visible = !fighter.out;
+      if (fighter.out) return;
       for (const part of LIMBS) {
         const b = fighter.parts[part.id],
           bone = bones[part.id];
@@ -216,11 +218,11 @@ function makeSparks(scene, calm) {
   };
 }
 
-export function makeRingView(scene, actor, calm) {
+export function makeRingView(scene, actor, calm, botCount = 1) {
   const pieces = skinSource(actor),
     canTemplate = canModel(),
-    you = doll(scene, pieces, false, canTemplate, calm),
-    bot = doll(scene, pieces, true, canTemplate, calm);
+    you = doll(scene, pieces, null, canTemplate, calm),
+    bots = SPARRING_PADS.slice(0, botCount).map(pad => doll(scene, pieces, pad.color, canTemplate, calm));
   const chairView = makeChairView(scene),
     cans = new Map();
   const haloGeometry = new THREE.RingGeometry(0.23, 0.28, 24);
@@ -236,7 +238,8 @@ export function makeRingView(scene, actor, calm) {
     clock = 0;
   return {
     you,
-    bot,
+    bots,
+    bot: bots[0],
     get shakeX() {
       return calm ? 0 : Math.sin(clock * 87) * shake * 0.09;
     },
@@ -246,7 +249,7 @@ export function makeRingView(scene, actor, calm) {
     sync(bout, dt) {
       const blend = clamp(bout.carry / STEP, 0, 1);
       you.sync(bout.you, blend, clock);
-      bot.sync(bout.bot, blend, clock);
+      bots.forEach((model, i) => model.sync(bout.bots[i], blend, clock));
       chairView.update(bout.chair, blend);
       for (const [can, model] of cans)
         if (!bout.drinks.cans.includes(can)) {

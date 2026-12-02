@@ -93,9 +93,15 @@
         <div class="title-place"><span class="emblem" aria-hidden="true"></span>松湾货运码头</div>
         <h1 id="menu-title" aria-label="YS Survivor"><span>YS</span><span>SURVIVOR</span></h1>
         <nav class="mode-choices" aria-label="选择游戏模式">
+          <label class="sparring-choice" for="sparring-count">陪练人数
+            <select id="sparring-count">
+              <option value="1">1 名</option><option value="2">2 名</option><option value="3">3 名</option>
+              <option value="4">4 名</option><option value="5">5 名</option>
+            </select>
+          </label>
           <a class="mode-choice mode-solo" id="choose-solo" href="?mode=solo">
             <span class="mode-symbol" aria-hidden="true"><i></i></span>
-            <span class="mode-text"><strong>单人模式</strong><small>浮台擂台 · 将 AI 对手打落水</small></span>
+            <span class="mode-text"><strong>单人模式</strong><small>浮台擂台 · 将全部陪练打落水</small></span>
             <span class="mode-arrow" aria-hidden="true"></span>
           </a>
           <button class="mode-choice mode-online" type="button" id="choose-online" aria-haspopup="dialog" aria-controls="room-lobby" disabled>
@@ -133,9 +139,9 @@
     <div id="hud" hidden>
       <span id="ys-label" class="character-label" aria-hidden="true">YS</span>
       <span id="resident-label" class="character-label resident-label" aria-hidden="true">补给员</span>
-      <span id="bot-label" class="character-label" aria-hidden="true" hidden>陪练 AI</span>
+      <span id="bot-label" class="character-label sparring-label" aria-hidden="true" hidden>陪练 AI</span>
       <section id="bout-hud" aria-label="浮台擂台" hidden>
-        <span class="bout-vs">YS <i>VS</i> 陪练</span>
+        <span class="bout-vs">YS <i>VS</i> <span id="bout-team" aria-live="polite">陪练</span></span>
         <strong id="bout-status" role="status">准备开擂</strong>
         <div id="energy-readout" hidden><span id="energy-label" role="status"></span><b id="energy-time"></b>
           <progress id="energy-meter" max="5" value="0" aria-label="饮用进度" hidden></progress>
@@ -160,7 +166,7 @@
           <button type="button" class="action" id="dash-action" data-command="dash" aria-keyshortcuts="Shift"><kbd aria-hidden="true">Shift</kbd><span class="label">短冲</span></button>
           <button type="button" class="action" id="jump-action" data-command="jump" aria-keyshortcuts="Space"><kbd aria-hidden="true">空格</kbd>跳跃</button>
         </div>
-        <button type="button" class="action" id="ring-heavy" data-command="heavy" aria-keyshortcuts="K" hidden><kbd aria-hidden="true">K</kbd>重推</button>
+        <button type="button" class="action" id="ring-heavy" data-command="heavy" aria-keyshortcuts="K" hidden><kbd aria-hidden="true">K</kbd><span class="label">重推</span></button>
         <button type="button" class="action" id="attack" data-command="attack" aria-keyshortcuts="J"><kbd aria-hidden="true">J</kbd><span class="label">轻拳</span></button>
         <span class="movement">WASD / 方向键移动</span>
       </div>

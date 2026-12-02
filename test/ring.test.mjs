@@ -62,7 +62,7 @@ test('a real AI wins against an idle player, and a player can win the rematch us
   assert.equal(bout.world.constraints.length, 10);
   assert.equal(bout.you.weapon, 'fist');
   assert.equal(bout.you.stones, 3);
-  for (let i = 0; i < 2500 && !bout.winner; i++) {
+  for (let i = 0; i < 40 / STEP && !bout.winner; i++) {
     const dx = bout.bot.player.x - bout.you.player.x,
       dz = bout.bot.player.z - bout.you.player.z,
       distance = Math.hypot(dx, dz);

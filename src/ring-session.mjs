@@ -1,28 +1,36 @@
 import * as THREE from 'three';
-import { RING_DECK } from './world.mjs';
+import { RING_DECK, SPARRING_PADS } from './world.mjs';
 import { RingBout, edgeDistance } from './ring-bout.mjs';
 import { makeRingView } from './ring-view.mjs';
 import { WEAPONS } from './weapons.mjs';
 import { SIP_SECONDS, BOOST_SECONDS } from './energy.mjs';
+import { HEAVY_COOLDOWN, HEAVY_MISS_RECOVERY, STRIKES } from './ring-physics.mjs';
 
 const setText = (element, value) => {
   if (element.textContent !== value) element.textContent = value;
 };
 
-export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
-  const bout = new RingBout(),
-    view = makeRingView(scene, actor, calm);
+export function makeRingSession({ scene, actor, hud, calm, resetInput, botCount }) {
+  const bout = new RingBout(Math.random, botCount),
+    view = makeRingView(scene, actor, calm, bout.botCount);
   const byId = (id) => document.getElementById(id);
   const banner = byId('bout-status'),
     result = byId('bout-result'),
     resultTitle = byId('bout-outcome');
   const again = byId('bout-again'),
-    heavy = byId('ring-heavy');
+    heavy = byId('ring-heavy'), heavyName = heavy.querySelector('.label'), team = byId('bout-team');
+  heavy.title = '站稳后使用。冷却 ' + HEAVY_COOLDOWN + ' 秒，推空后收招 ' + HEAVY_MISS_RECOVERY + ' 秒。';
   const attack = byId('attack'),
     attackName = attack.querySelector('.label'),
     pickup = byId('pickup');
   const playerLabel = byId('ys-label'),
     botLabel = byId('bot-label');
+  const labels = bout.bots.map((_, i) => {
+    const node = i === 0 ? botLabel : botLabel.cloneNode(true);
+    if (i > 0) { node.removeAttribute('id'); hud.append(node); }
+    node.style.setProperty('--sparring-color', SPARRING_PADS[i].color);
+    return node;
+  });
   const ride = byId('chair-action'),
     rideName = ride.querySelector('.label'),
     dash = byId('dash-action'),
@@ -36,14 +44,13 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
   const slots = [...hud.querySelectorAll('.slot')],
     stoneCount = byId('stone-count');
   const player = { ...bout.you.player },
-    point = new THREE.Vector3();
-  const marker = { x: 0, z: 0, color: '#ef9974' };
+    point = new THREE.Vector3(), frameBounds = new THREE.Box3();
   byId('resident-label').hidden = true;
   byId('bout-hud').hidden = heavy.hidden = botLabel.hidden = false;
   hud.querySelector('.movement').textContent = 'WASD 移动 · 空格跳台 · F 上下车';
   byId('map').setAttribute(
     'aria-label',
-    '浮台擂台。浅色箭头是 YS，橙点是陪练，绿色菱形是功能饮料，青色车轮是轮椅。',
+    '浮台擂台。浅色箭头是 YS，彩色圆点是仍在场的陪练，绿色菱形是功能饮料，青色车轮是轮椅。',
   );
   function label(node, head, camera, w, h) {
     point.copy(head.position);
@@ -82,9 +89,7 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
       return items;
     },
     get peers() {
-      marker.x = bout.bot.player.x;
-      marker.z = bout.bot.player.z;
-      return [marker];
+      return bout.bots.flatMap((bot, i) => bot.out ? [] : [{ ...bot.player, color: SPARRING_PADS[i].color }]);
     },
     get cameraShakeX() {
       return view.shakeX;
@@ -93,18 +98,17 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
       return view.shakeZ;
     },
     frameCamera(aim, aspect) {
-      const a = bout.you.core.position,
-        b = bout.bot.core.position;
-      aim.set(
-        THREE.MathUtils.clamp((a.x + b.x) / 2, RING_DECK.x0 + 1.15, RING_DECK.x1 - 1.15),
-        THREE.MathUtils.clamp((a.y + b.y) / 2 - 0.2, RING_DECK.y + 0.63, RING_DECK.y + 2.65),
-        THREE.MathUtils.clamp((a.z + b.z) / 2, RING_DECK.z0 + 0.6, RING_DECK.z1 - 0.6),
-      );
-      // Keep deck space around both fighters, including at the sides of a portrait screen.
+      frameBounds.set(bout.you.core.position, bout.you.core.position);
+      for (const bot of bout.activeBots) frameBounds.expandByPoint(bot.core.position);
+      frameBounds.getCenter(aim);
+      aim.x = THREE.MathUtils.clamp(aim.x, RING_DECK.x0 + 1.15, RING_DECK.x1 - 1.15);
+      aim.y = THREE.MathUtils.clamp(aim.y - 0.2, RING_DECK.y + 0.63, RING_DECK.y + 2.65);
+      aim.z = THREE.MathUtils.clamp(aim.z, RING_DECK.z0 + 0.6, RING_DECK.z1 - 0.6);
+      const { min, max } = frameBounds;
       return Math.max(
         10.6,
-        (Math.abs(a.x - b.x) + 6) / aspect,
-        Math.abs(a.z - b.z) * 0.74 + Math.abs(a.y - b.y) * 0.77 + 5.8,
+        (max.x - min.x + 6) / aspect,
+        (max.z - min.z) * 0.74 + (max.y - min.y) * 0.77 + 5.8,
       );
     },
     step(intent, dt) {
@@ -114,26 +118,30 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
     update(dt, camera, w, h) {
       view.sync(bout, dt);
       camera.updateMatrixWorld();
-      label(playerLabel, view.you.bones.head, camera, w, h);
-      label(botLabel, view.bot.bones.head, camera, w, h);
+      if (bout.you.out) playerLabel.hidden = true;
+      else label(playerLabel, view.you.bones.head, camera, w, h);
+      bout.bots.forEach((bot, i) => {
+        const node = labels[i];
+        if (bot.out) { node.hidden = true; return; }
+        label(node, view.bots[i].bones.head, camera, w, h);
+        const winding = bot.attack?.kind === 'heavy' && bot.attack.age < STRIKES.heavy.time * STRIKES.heavy.from;
+        node.classList.toggle('winding', winding);
+        const name = bout.botCount === 1 ? '陪练 AI' : '陪练 ' + (i + 1);
+        setText(node, winding ? name + ' · 蓄力' : name);
+      });
+      setText(team, '陪练 ' + bout.activeBots.length + ' / ' + bout.botCount);
       const f = bout.you,
         fighting = bout.phase === 'fight',
-        locked = !!f.attack || f.stagger > 0.08 || f.upright < 0.52;
+        locked = f.locked;
       const warning = edgeDistance(f.player.x, f.player.z) < 0.95;
-      const text =
-        bout.phase === 'ready'
-          ? '准备开擂 · ' + Math.ceil(bout.timer)
-          : bout.phase === 'result'
-            ? '本局结束'
-            : warning
-              ? '当心脚下 · 浮台边缘'
-              : f.stagger > 0.24
-                ? '失去平衡'
-                : '将对手打下浮台';
+      let text = '将陪练全部打下浮台';
+      if (bout.phase === 'ready') text = '准备开擂 · ' + Math.ceil(bout.timer);
+      else if (bout.phase === 'result') text = '本局结束';
+      else if (f.heavyRecovery > 0) text = '重推落空 · 收招中';
+      else if (warning) text = '当心脚下 · 浮台边缘';
+      else if (f.stagger > 0.24) text = '失去平衡';
       setText(banner, text);
       banner.classList.toggle('edge', fighting && warning);
-      botLabel.classList.toggle('winding', bout.bot.attack?.kind === 'heavy' && bout.bot.attack.age < 0.38);
-      setText(botLabel, botLabel.classList.contains('winding') ? '陪练 · 蓄力' : '陪练 AI');
       for (const slot of slots) {
         const kind = slot.dataset.command,
           empty = kind === 'stone' && !f.stones;
@@ -144,15 +152,18 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
       setText(stoneCount, '×' + f.stones);
       setText(attackName, f.drinking ? '饮用中' : WEAPONS[f.weapon].action);
       attack.disabled = !fighting || (locked && !f.drinking);
-      heavy.disabled = !fighting || locked;
+      heavy.disabled = !fighting || !f.canHeavy;
+      const remaining = (Math.ceil(f.heavyCooldown * 10) / 10).toFixed(1);
+      setText(heavyName, f.heavyRecovery > 0 ? '推空收招' :
+        f.heavyCooldown > 0 ? '重推 ' + remaining + 's' : '重推');
       attack.classList.toggle('striking', !!f.attack);
       const near = bout.nearestPickup(f);
       pickup.hidden = !fighting || locked || !near;
       if (near) setText(pickupName, near.kind === 'drink' ? '拿起功能饮料' : '捡回石头');
       ride.hidden = !fighting || (!f.seated && !bout.chair.canMount(f));
-      ride.disabled = f.seated && !bout.chair.exitPoint(bout.bot);
+      ride.disabled = f.seated && !bout.chair.exitPoint(bout.activeBots);
       setText(rideName, f.seated ? '下车' : '坐上轮椅');
-      jump.disabled = f.seated;
+      jump.disabled = f.seated || f.heavyRecovery > 0;
       setText(dashName, f.seated ? '长按冲撞' : '短冲');
       dash.classList.toggle('mounted', f.seated);
       if (f.seated) dash.style.setProperty('--charge', Math.round(100 * bout.chair.charge) + '%');
@@ -183,7 +194,7 @@ export function makeRingSession({ scene, actor, hud, calm, resetInput }) {
       if (bout.phase === 'result' && bout.timer <= 0.12 && result.hidden) {
         setText(
           resultTitle,
-          bout.winner === 'you' ? 'YS 守住了擂台' : bout.winner === 'bot' ? 'YS 掉下了浮台' : '双方同时出界',
+          bout.winner === 'you' ? 'YS 守住了擂台' : bout.winner === 'bot' ? 'YS 掉下了浮台' : '与最后的陪练同时出界',
         );
         setText(byId('bout-verdict'), bout.winner === 'you' ? '胜利' : bout.winner === 'bot' ? '落败' : '平局');
         result.hidden = false;

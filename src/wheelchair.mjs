@@ -1,6 +1,6 @@
 import { Body, Box, PointToPointConstraint, Quaternion, Sphere, Vec3 } from 'cannon-es';
 import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, floorAt } from './world.mjs';
-import { BOT_GROUP, CHAIR_GROUP, FLOOR_GROUP, PLAYER_GROUP, LIMBS } from './ring-physics.mjs';
+import { CHAIR_GROUP, FLOOR_GROUP, FIGHTER_GROUPS, LIMBS } from './ring-physics.mjs';
 
 const UP = new Vec3(0, 1, 0);
 export const CHAIR_HEIGHT = 0.39;
@@ -54,7 +54,7 @@ export class Wheelchair {
       linearDamping: 0.09,
       angularDamping: 0.36,
       collisionFilterGroup: CHAIR_GROUP,
-      collisionFilterMask: FLOOR_GROUP | PLAYER_GROUP | BOT_GROUP,
+      collisionFilterMask: FLOOR_GROUP | FIGHTER_GROUPS,
     });
     this.body.angularFactor.set(0, 1, 0);
     this.body.addShape(new Box(new Vec3(0.43, 0.14, 0.49)), new Vec3(0, -0.05, 0.015));
@@ -76,7 +76,8 @@ export class Wheelchair {
     b.aabbNeedsUpdate = true;
     this.grounded = true;
     this.charge = this.speed = this.roll = 0;
-    this.ramming = this.inContact = false;
+    this.ramming = false;
+    this.touching = new Set();
   }
   get heading() {
     const q = this.body.quaternion;
@@ -86,8 +87,7 @@ export class Wheelchair {
     const p = this.body.position;
     return (
       !this.rider &&
-      !f.attack &&
-      f.stagger < 0.08 &&
+      !f.locked &&
       f.upright > 0.52 &&
       this.grounded &&
       f.grounded &&
@@ -95,8 +95,9 @@ export class Wheelchair {
       Math.hypot(f.player.x - p.x, f.player.z - p.z) < 1.65
     );
   }
-  exitPoint(other) {
+  exitPoint(opponents) {
     if (!this.grounded) return null;
+    const others = Array.isArray(opponents) ? opponents : [opponents];
     const b = this.body;
     for (const [x, z] of [
       [-1.2, 0],
@@ -109,7 +110,7 @@ export class Wheelchair {
       if (
         !Number.isFinite(y) ||
         Math.abs(y - (b.position.y - CHAIR_HEIGHT)) > 0.22 ||
-        Math.hypot(other.player.x - p.x, other.player.z - p.z) < 0.85
+        others.some(other => !other.out && Math.hypot(other.player.x - p.x, other.player.z - p.z) < 0.85)
       )
         continue;
       if (
@@ -152,7 +153,7 @@ export class Wheelchair {
     this.joint.collideConnected = false;
     this.world.addConstraint(this.joint);
     this.rider = f;
-    this.inContact = false;
+    this.touching.clear();
     return true;
   }
   drive(intent, dt) {
@@ -193,10 +194,9 @@ export class Wheelchair {
     b.force.x += dx * gain;
     b.force.z += dz * gain;
   }
-  contacts(deck, opponent) {
+  contacts(deck, opponents) {
     this.grounded = false;
-    let hit = null,
-      touches = false;
+    const hits = [], touches = new Set();
     const b = this.body,
       nx = Math.sin(this.heading),
       nz = Math.cos(this.heading);
@@ -205,13 +205,17 @@ export class Wheelchair {
       const chairFirst = c.bi === b,
         other = chairFirst ? c.bj : c.bi;
       if (other === deck && (chairFirst ? -c.ni.y : c.ni.y) > 0.52) this.grounded = true;
-      if (!this.rider || other.collisionFilterGroup !== opponent.group) continue;
-      touches = true;
+      if (!this.rider || other === deck) continue;
+      const opponent = opponents.find(f => f.group === other.collisionFilterGroup);
+      if (!opponent) continue;
+      touches.add(opponent);
+      if (!this.ramming || this.touching.has(opponent)) continue;
       const point = other.position.vadd(chairFirst ? c.rj : c.ri);
       const forward = nx * (point.x - b.position.x) + nz * (point.z - b.position.z);
-      if (!hit && this.ramming && !this.inContact && forward > 0.12) {
+      if (forward > 0.12) {
         const part = LIMBS.find((part) => opponent.parts[part.id] === other);
-        hit = { body: other, point, part: part.id };
+        this.touching.add(opponent);
+        hits.push({ target: opponent, body: other, point, part: part.id });
       }
     }
     // The solver can separate a rolling wheel from the deck by millimetres for
@@ -223,7 +227,7 @@ export class Wheelchair {
         return Math.abs(wheelPosition.y - 0.11 - floor) < 0.028;
       });
     }
-    this.inContact = touches;
-    return hit;
+    this.touching = touches;
+    return hits;
   }
 }

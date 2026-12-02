@@ -1,4 +1,5 @@
 import { roomCode } from './match-rules.mjs';
+import { sparringCount } from './world.mjs';
 
 const LOCAL_SERVER = 'http://127.0.0.1:4173/';
 const isHttp = url => url.protocol === 'http:' || url.protocol === 'https:';
@@ -17,9 +18,11 @@ export function menuURL(href) {
   return url;
 }
 
-export function soloURL(href) {
+export function soloURL(href, opponents = 1) {
   const url = menuURL(href);
   url.searchParams.set('mode', 'solo');
+  const count = sparringCount(opponents);
+  if (count > 1) url.searchParams.set('bots', String(count));
   return url;
 }
 
@@ -79,7 +82,10 @@ export function setupMenu(href, navigate = url => location.assign(url.href)) {
   const byId = id => document.getElementById(id);
   const multiplayer = byId('choose-online'), lobby = byId('room-lobby');
   const form = byId('join-form'), code = byId('join-code'), issue = byId('code-issue');
-  byId('choose-solo').href = soloURL(href).href;
+  const opponents = byId('sparring-count'), solo = byId('choose-solo');
+  const updateSolo = () => { solo.href = soloURL(href, opponents.value).href; };
+  opponents.addEventListener('change', updateSolo);
+  updateSolo();
   byId('local-host-help').hidden = isHttp(new URL(href));
   multiplayer.addEventListener('click', () => {
     if (multiplayer.disabled) return;

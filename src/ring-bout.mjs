@@ -1,10 +1,12 @@
 import { Body, Sphere, Vec3 } from 'cannon-es';
-import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, floorAt } from './world.mjs';
+import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, floorAt, sparringCount } from './world.mjs';
 import { DrinkDrops } from './energy.mjs';
 import { Wheelchair } from './wheelchair.mjs';
 import { CargoNavigation } from './cargo-navigation.mjs';
 import {
   FLOOR_GROUP,
+  FIGHTER_GROUPS,
+  PLAYER_GROUP,
   ROCK_GROUP,
   STEP,
   STRIKES,
@@ -23,13 +25,15 @@ export function edgeDistance(x, z) {
 }
 
 class SparringAI {
-  constructor() {
-    this.wait = 0.72;
+  constructor(slot) {
+    this.slot = slot;
+    this.lane = [0, 1, -1, 1.7, -1.7][slot];
+    this.wait = 0.5 + slot * 0.12;
     this.time = 0;
     this.turn = 0;
     this.navigation = new CargoNavigation();
   }
-  think(bot, foe, dt, supplies) {
+  think(bot, foe, dt, supplies, allies = []) {
     this.time += dt;
     this.wait -= dt;
     const p = bot.core.position,
@@ -43,7 +47,7 @@ class SparringAI {
       nz = dz / d;
     const climb = this.navigation.approach(bot, foe);
     if (climb) return climb;
-    if (bot.hasDrink && (d > 4 || bot.drinking)) {
+    if (bot.hasDrink && d > 4.3 && (bot.drinking || !bot.boostLeft)) {
       return {
         x: 0,
         z: 0,
@@ -56,20 +60,36 @@ class SparringAI {
       return { x: 0, z: 0, commands: ['pickup'] };
     let x = nx,
       z = nz;
-    if (d > 2.7) {
-      // Take the inside line so the opponent is between the bot and the nearest rail.
+    const windup = foe.attack?.kind === 'heavy' && foe.attack.age > 0.11 &&
+      foe.attack.age < STRIKES.heavy.time * STRIKES.heavy.from;
+    const facingBot = -nx * Math.sin(foe.heading) - nz * Math.cos(foe.heading);
+    const evading = windup && facingBot > 0.45 && d < 2.15 && nearEdge > 1.1;
+    if (evading) {
+      // Choose the escape side with more deck behind it after seeing the wind-up.
+      const left = edgeDistance(p.x + nz * 1.6, p.z - nx * 1.6);
+      const right = edgeDistance(p.x - nz * 1.6, p.z + nx * 1.6);
+      const side = left >= right ? 1 : -1;
+      x = nz * side;
+      z = -nx * side;
+    } else if (d > 1.65) {
       const rx = q.x - RING_X,
         rz = q.z - RING_Z,
         r = Math.hypot(rx, rz) || 1;
-      x = dx - (0.85 * rx) / r;
-      z = dz - (0.85 * rz) / r;
+      const lead = Math.min(0.24, d * 0.055);
+      x = dx + between(foe.core.velocity.x * lead, -1, 1) - (0.85 * rx - this.lane * rz) / r;
+      z = dz + between(foe.core.velocity.z * lead, -1, 1) - (0.85 * rz + this.lane * rx) / r;
     } else if (d < 1.02) {
       x = nx * 0.22;
       z = nz * 0.22;
-    } else if (foe.attack?.kind === 'heavy' && foe.attack.age < 0.3 && nearEdge > 1.6) {
-      const side = this.turn % 2 ? 1 : -1;
-      x = nz * side;
-      z = -nx * side;
+    }
+    for (const ally of allies) {
+      if (ally === bot) continue;
+      const sx = p.x - ally.player.x, sz = p.z - ally.player.z;
+      const spacing = Math.hypot(sx, sz);
+      if (spacing > 0.001 && spacing < 1.25) {
+        x += sx * (1.25 - spacing) / spacing;
+        z += sz * (1.25 - spacing) / spacing;
+      }
     }
     const length = Math.max(1, Math.hypot(x, z));
     x /= length;
@@ -89,36 +109,39 @@ class SparringAI {
         z = Math.sign(RING_Z - p.z) || 1;
       }
     }
-    if (
-      this.wait <= 0 &&
-      !bot.attack &&
-      bot.stagger < 0.08 &&
-      bot.upright > 0.62 &&
-      d < 1.49 &&
-      Math.abs(p.y - q.y) < 0.95
-    ) {
+    const punish = foe.heavyRecovery > 0.12;
+    if (!evading && (this.wait <= 0 || punish) && !bot.locked && bot.upright > 0.62 &&
+        d < (punish ? 1.66 : 1.49) && Math.abs(p.y - q.y) < 0.95) {
       this.turn++;
-      if (threatened || this.turn % 3 === 0) commands.push('heavy');
-      else if (this.turn % 4 === 0) commands.push('branch', 'tap');
+      const push = bot.canHeavy && (threatened || punish || this.turn % 3 === 0) && d < 1.38;
+      if (push) commands.push('heavy');
+      else if (punish || this.turn % 3 === 0) commands.push('branch', 'tap');
       else commands.push('fist', 'tap');
-      this.wait = commands[0] === 'heavy' ? 1.47 : 0.76 + 0.13 * Math.sin(this.time * 2);
+      this.wait = push ? 1.08 : 0.54 + 0.10 * Math.sin(this.time * 2 + this.slot);
     }
     return { x, z, facing: Math.atan2(dx, dz), commands };
   }
 }
 
 export class RingBout {
-  constructor(random = Math.random) {
+  constructor(random = Math.random, botCount = 1) {
     this.random = random;
+    this.botCount = sparringCount(botCount);
     this.reset();
   }
+  get bot() { return this.bots[0]; }
+  get brain() { return this.bot.brain; }
   reset() {
     const { world, deck } = makeRingWorld();
     this.world = world;
     this.deck = deck;
     this.you = new Puppet(world, -1);
-    this.bot = new Puppet(world, 1);
-    this.brain = new SparringAI();
+    this.bots = Array.from({ length: this.botCount }, (_, slot) => {
+      const bot = new Puppet(world, 1, slot);
+      bot.brain = new SparringAI(slot);
+      return bot;
+    });
+    this.activeBots = [...this.bots];
     this.drinks = new DrinkDrops(this.you.player, this.random);
     this.chair = new Wheelchair(world);
     this.rocks = [];
@@ -169,7 +192,7 @@ export class RingBout {
     return rock ? { kind: 'stone', item: rock } : null;
   }
   pickUp(fighter) {
-    if (fighter.attack || fighter.stagger > 0.08) return;
+    if (fighter.locked || fighter.out) return;
     const pickup = this.nearestPickup(fighter);
     if (!pickup) return;
     if (pickup.kind === 'drink') {
@@ -190,7 +213,7 @@ export class RingBout {
       linearDamping: 0.24,
       angularDamping: 0.35,
       collisionFilterGroup: ROCK_GROUP,
-      collisionFilterMask: FLOOR_GROUP | (fighter === this.you ? this.bot.group : this.you.group),
+      collisionFilterMask: FLOOR_GROUP | (fighter === this.you ? FIGHTER_GROUPS & ~PLAYER_GROUP : PLAYER_GROUP),
     });
     const nx = Math.sin(fighter.heading),
       nz = Math.cos(fighter.heading);
@@ -221,7 +244,6 @@ export class RingBout {
   }
   stoneContacts() {
     for (const rock of this.rocks) {
-      const defender = rock.owner === this.you ? this.bot : this.you;
       for (const c of this.world.contacts) {
         if (c.bi !== rock.body && c.bj !== rock.body) continue;
         const other = c.bi === rock.body ? c.bj : c.bi;
@@ -230,7 +252,11 @@ export class RingBout {
           if ((c.bi === this.deck ? c.ni.y : -c.ni.y) > 0.52) rock.landed = true;
           continue;
         }
-        if (rock.spent || other.collisionFilterGroup !== defender.group) continue;
+        if (rock.spent) continue;
+        const defender = rock.owner === this.you
+          ? this.activeBots.find(bot => bot.group === other.collisionFilterGroup)
+          : other.collisionFilterGroup === PLAYER_GROUP ? this.you : null;
+        if (!defender || defender.out) continue;
         rock.spent = true;
         if (this.phase !== 'fight') continue;
         const point = other.position.vadd(other === c.bi ? c.ri : c.rj);
@@ -252,6 +278,35 @@ export class RingBout {
       this.rocks.splice(i, 1);
     }
   }
+  checkRingOut(fighters, previous) {
+    let playerCrossing = Infinity, lastBotCrossing = -Infinity;
+    for (let i = 0; i < fighters.length; i++) {
+      const f = fighters[i], p = f.core.position;
+      if (edgeDistance(p.x, p.z) >= 0 || p.y > dropLine) continue;
+      const crossing = between((previous[i] - dropLine) / Math.max(1e-6, previous[i] - p.y), 0, 1);
+      f.out = true;
+      if (f === this.you) {
+        playerCrossing = crossing;
+      } else {
+        lastBotCrossing = Math.max(lastBotCrossing, crossing);
+        for (const joint of f.joints) this.world.removeConstraint(joint);
+        for (const body of Object.values(f.parts)) this.world.removeBody(body);
+      }
+    }
+    if (lastBotCrossing !== -Infinity) this.activeBots = this.activeBots.filter(bot => !bot.out);
+    if (this.activeBots.length && !this.you.out) return;
+    if (this.activeBots.length) this.winner = 'bot';
+    else if (Math.abs(playerCrossing - lastBotCrossing) < 0.03) this.winner = 'draw';
+    else this.winner = playerCrossing < lastBotCrossing ? 'bot' : 'you';
+    this.phase = 'result';
+    this.timer = 0.5;
+    this.pending.length = 0;
+    for (const f of fighters) {
+      f.attack = null;
+      f.stopDrinking();
+      f.boostLeft = 0;
+    }
+  }
   tick(input) {
     if (this.pause > 0) {
       this.pause = Math.max(0, this.pause - STEP);
@@ -259,16 +314,16 @@ export class RingBout {
     }
     if (this.phase === 'result' && this.timer <= 0) return;
     const active = this.phase === 'fight';
-    const human = active ? input : STILL,
-      ai = active ? this.brain.think(this.bot, this.you, STEP, this.drinks) : STILL;
-    const fighters = [this.you, this.bot];
+    const fighters = [this.you, ...this.activeBots];
     const previous = fighters.map((f) => f.core.position.y);
-    for (let i = 0; i < 2; i++) {
-      const f = fighters[i],
-        intent = i ? ai : human;
+    // All brains observe the same pose and wind-up state for this physics step.
+    const intents = fighters.map(f => !active ? STILL : f === this.you ? input :
+      f.brain.think(f, this.you, STEP, this.drinks, this.activeBots));
+    for (let i = 0; i < fighters.length; i++) {
+      const f = fighters[i], intent = intents[i];
       for (const cmd of intent.commands) {
         if (cmd === 'pickup') this.pickUp(f);
-        else if (cmd === 'ride' && f === this.you) this.chair.toggle(f, this.bot);
+        else if (cmd === 'ride' && f === this.you) this.chair.toggle(f, this.activeBots);
         else f.command(cmd, intent);
       }
       if (active) f.drinkStep(intent.attackHeld, STEP);
@@ -285,20 +340,19 @@ export class RingBout {
       );
       f.readPose();
     }
-    const ram = this.chair.contacts(this.deck, this.bot);
+    const rams = this.chair.contacts(this.deck, this.activeBots);
     if (this.you.seated) this.you.grounded = this.chair.grounded;
-    if (active && ram) {
+    if (active && rams.length) {
       const a = this.chair.heading,
         power = this.you.attackPower * between(this.chair.speed / 8.3, 0.62, 1.38);
-      this.registerHit(this.you, this.bot, 'ram', ram, { x: Math.sin(a), z: Math.cos(a) }, false, power);
+      for (const ram of rams)
+        this.registerHit(this.you, ram.target, 'ram', ram, { x: Math.sin(a), z: Math.cos(a) }, false, power);
     }
-    // Collect both swings before applying them so simultaneous hits can trade.
+    // All swings in the same step can trade. One swing hits the closest contacted opponent.
     const hits = [];
-    for (let i = 0; active && i < 2; i++) {
-      const f = fighters[i],
-        target = fighters[1 - i],
-        attack = f.attack;
-      if (!attack) continue;
+    for (const f of fighters) {
+      const attack = f.attack;
+      if (!active || !attack) continue;
       const profile = STRIKES[attack.kind],
         t = attack.age / profile.time;
       if (attack.kind === 'stone') {
@@ -307,7 +361,13 @@ export class RingBout {
           attack.released = true;
         }
       } else if (!attack.hit && t >= profile.from && t <= profile.to) {
-        const contact = strikeContact(f, target);
+        let contact = null, target, nearest = Infinity;
+        for (const opponent of f === this.you ? this.activeBots : [this.you]) {
+          const hit = strikeContact(f, opponent);
+          if (!hit) continue;
+          const distance = hit.point.distanceSquared(f.core.position);
+          if (distance < nearest) { contact = hit; target = opponent; nearest = distance; }
+        }
         if (contact) {
           attack.hit = true;
           hits.push([
@@ -321,34 +381,13 @@ export class RingBout {
           ]);
         }
       }
-      if (t >= 1) {
-        f.attack = null;
-        f.attackHand = 'rightArm';
-      }
+      if (t >= 1) f.finishAttack();
     }
     for (const hit of hits) this.registerHit(...hit);
     this.stoneContacts();
     if (active) {
       this.drinks.tick(STEP);
-      // A foot or airborne fighter can cross the paint and recover. Only a body
-      // falling below the lip outside the platform ends the bout.
-      const crossing = fighters.map((f, i) => {
-        const p = f.core.position;
-        if (edgeDistance(p.x, p.z) >= 0 || p.y > dropLine) return Infinity;
-        return between((previous[i] - dropLine) / Math.max(1e-6, previous[i] - p.y), 0, 1);
-      });
-      if (crossing[0] !== Infinity || crossing[1] !== Infinity) {
-        this.winner =
-          Math.abs(crossing[0] - crossing[1]) < 0.03 ? 'draw' : crossing[0] < crossing[1] ? 'bot' : 'you';
-        this.phase = 'result';
-        this.timer = 0.5;
-        this.pending.length = 0;
-        for (const f of fighters) {
-          f.attack = null;
-          f.stopDrinking();
-          f.boostLeft = 0;
-        }
-      }
+      this.checkRingOut(fighters, previous);
     } else if ((this.timer -= STEP) <= 0 && this.phase === 'ready') {
       this.phase = 'fight';
     }

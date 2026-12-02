@@ -24,6 +24,18 @@ export const RING_DECK = deck('arena', -32.85, -8.85, -8.2, 7.8, 0.19, WATER + 0
 export const RING_X = (RING_DECK.x0 + RING_DECK.x1) / 2;
 export const RING_Z = (RING_DECK.z0 + RING_DECK.z1) / 2;
 export const RING_PAD = { x: 2.02, z: 1.28 };
+export const SPARRING_PADS = [
+  { ...RING_PAD, color: '#ef9974' },
+  { x: 4.8, z: -1.95, color: '#71c6b5' },
+  { x: -0.65, z: 2.95, color: '#c1a0db' },
+  { x: 6.6, z: 1.65, color: '#edc969' },
+  { x: 1.6, z: -2.85, color: '#83b8e5' },
+];
+
+export function sparringCount(value) {
+  const count = Number(value);
+  return Number.isInteger(count) ? Math.max(1, Math.min(SPARRING_PADS.length, count)) : 1;
+}
 // Offsets from the centre of the barge. Both routes start with a single jump
 // from the main deck, then cross a short gap to a taller cargo platform.
 function cargoTier(kind, x0, x1, z0, z1, rise) {

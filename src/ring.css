@@ -44,17 +44,19 @@
   color: #d9d6bf;
 }
 #bout-status.edge,
-#bot-label.winding {
+.sparring-label.winding {
   color: #ffe3a6;
   background: #7a443b;
 }
-#bot-label {
-  border-left: 3px solid #ee9976;
+.sparring-label {
+  border-left: 3px solid var(--sparring-color, #ee9976);
 }
 #ring-heavy {
   border-color: #dfb37b;
   background: #735440;
 }
+#ring-heavy:disabled { background: #4e4e45; border-color: #a59880; color: #e5d9bf; }
+#ring-heavy .label { font-variant-numeric: tabular-nums; }
 #bout-result {
   position: absolute;
   z-index: 3;

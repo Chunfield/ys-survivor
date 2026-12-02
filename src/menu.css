@@ -71,6 +71,15 @@
   width:clamp(300px,32vw,460px);
   max-width:100%;
 }
+.sparring-choice {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  color:#eee3c9; font-size:14px; font-weight:650;
+}
+.sparring-choice select {
+  min-height:34px; padding:4px 9px; border:1px solid #8da79a; border-radius:4px;
+  background:#234548; color:#fff1d0; font:inherit; cursor:pointer;
+}
+.sparring-choice select:focus-visible { outline:3px solid #f4b967; outline-offset:2px; }
 .mode-choice {
   width:100%;
   display:grid;

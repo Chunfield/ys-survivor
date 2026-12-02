@@ -1,5 +1,5 @@
 import { Body, Box, ConeTwistConstraint, Quaternion, Sphere, Vec3, World } from 'cannon-es';
-import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD } from './world.mjs';
+import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floorAt } from './world.mjs';
 import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
 
 export const STEP = 1 / 90;
@@ -9,11 +9,14 @@ const GROUND_GRACE = 0.08, JUMP_BUFFER = 0.12;
 export const FLOOR_GROUP = 1,
   PLAYER_GROUP = 2,
   BOT_GROUP = 4,
-  ROCK_GROUP = 8,
-  CHAIR_GROUP = 16;
+  ROCK_GROUP = BOT_GROUP << SPARRING_PADS.length,
+  CHAIR_GROUP = ROCK_GROUP << 1;
+// Each puppet has its own bit so its limbs can collide with other puppets but not each other.
+export const FIGHTER_GROUPS = SPARRING_PADS.reduce((mask, _, i) => mask | (BOT_GROUP << i), PLAYER_GROUP);
+export const HEAVY_COOLDOWN = 3, HEAVY_MISS_RECOVERY = 0.65;
 export const STRIKES = {
   fist: { time: 0.35, from: 0.3, to: 0.72, push: 32, lift: 5, stagger: 0.2, feedback: 0.35 },
-  heavy: { time: 0.82, from: 0.44, to: 0.69, push: 75, lift: 24, stagger: 0.88, feedback: 1.0 },
+  heavy: { time: 0.88, from: 0.46, to: 0.67, push: 55, lift: 14, stagger: 0.57, feedback: 0.82 },
   branch: { time: 0.59, from: 0.32, to: 0.77, push: 51, lift: 12, stagger: 0.52, feedback: 0.7 },
   stone: { time: 0.53, from: 0.51, to: 0.51, push: 26, lift: 5, stagger: 0.34, feedback: 0.5 },
   ram: { push: 68, lift: 16, stagger: 0.78, feedback: 1 },
@@ -98,10 +101,14 @@ function poseMuscle(body, target, stiffness, damping) {
 }
 
 export class Puppet {
-  constructor(world, side) {
-    this.group = side < 0 ? PLAYER_GROUP : BOT_GROUP;
-    this.heading = Math.atan2(-side * RING_PAD.x, -side * RING_PAD.z);
+  constructor(world, side, slot = 0) {
+    const pad = side < 0 ? { x: -RING_PAD.x, z: -RING_PAD.z } : SPARRING_PADS[slot];
+    this.group = side < 0 ? PLAYER_GROUP : BOT_GROUP << slot;
+    this.heading = Math.atan2(-pad.x, -pad.z);
     this.parts = {};
+    this.joints = [];
+    this.out = false;
+    this.heavyCooldown = this.heavyRecovery = 0;
     this.stagger = this.dash = this.cooldown = this.phase = 0;
     this.grounded = true;
     this.weapon = 'fist';
@@ -119,7 +126,7 @@ export class Puppet {
     this.hand = new Vec3();
     this.tip = new Vec3();
     this.shaft = new Vec3();
-    const start = new Vec3(RING_X + side * RING_PAD.x, RING_DECK.y + 0.015, RING_Z + side * RING_PAD.z);
+    const start = new Vec3(RING_X + pad.x, RING_DECK.y + 0.015, RING_Z + pad.z);
     const facing = new Quaternion().setFromAxisAngle(UP, this.heading);
     for (const part of LIMBS) {
       const body = new Body({
@@ -127,7 +134,7 @@ export class Puppet {
         angularDamping: 0.17,
         linearDamping: 0.035,
         collisionFilterGroup: this.group,
-        collisionFilterMask: FLOOR_GROUP | (side < 0 ? BOT_GROUP : PLAYER_GROUP) | ROCK_GROUP | CHAIR_GROUP,
+        collisionFilterMask: FLOOR_GROUP | (FIGHTER_GROUPS & ~this.group) | ROCK_GROUP | CHAIR_GROUP,
       });
       body.quaternion.copy(facing);
       facing.vmult(new Vec3(...part.center), body.position);
@@ -162,6 +169,7 @@ export class Puppet {
         collideConnected: false,
       });
       world.addConstraint(joint);
+      this.joints.push(joint);
     }
     this.readPose();
   }
@@ -190,6 +198,20 @@ export class Puppet {
   }
   get speedScale() {
     return this.boostLeft > 0 ? BOOST_SPEED : 1;
+  }
+  get locked() {
+    return !!this.attack || this.heavyRecovery > 0 || this.stagger > 0.08 || this.upright < 0.52;
+  }
+  get canHeavy() {
+    if (this.out || this.locked || this.seated || this.heavyCooldown > 0 || this.dash > 0 ||
+        this.jumpLock > 0 || Math.abs(this.core.velocity.y) >= 1.2) return false;
+    const p = this.player;
+    return this.grounded || (this.groundGrace > 0 && Math.abs(p.y - floorAt(p.x, p.z, BOUT_SURFACES)) < 0.1);
+  }
+  finishAttack() {
+    if (this.attack?.kind === 'heavy' && !this.attack.hit) this.heavyRecovery = HEAVY_MISS_RECOVERY;
+    this.attack = null;
+    this.attackHand = 'rightArm';
   }
   stopDrinking() {
     this.drinking = false;
@@ -220,8 +242,7 @@ export class Puppet {
       if (!tap) return;
       action = 'tap';
     }
-    if (this.stagger > 0.08 || this.upright < 0.52) return;
-    if (this.attack) return;
+    if (this.locked || this.out) return;
     if (action === 'attack' && this.hasDrink) {
       this.drinking = true;
       this.attackHand = 'rightArm';
@@ -255,6 +276,11 @@ export class Puppet {
       this.attackHand = 'rightArm';
     } else if (action === 'attack' || action === 'heavy' || action === 'tap') {
       const kind = action === 'heavy' ? 'heavy' : this.weapon;
+      if (kind === 'heavy') {
+        if (!this.canHeavy) return;
+        this.heavyCooldown = HEAVY_COOLDOWN;
+        this.dash = this.jumpBuffer = 0;
+      }
       if (kind === 'stone' && !this.stones) return;
       this.stopDrinking();
       if (!this.seated && (input.x || input.z)) this.heading = input.facing ?? Math.atan2(input.x, input.z);
@@ -273,6 +299,8 @@ export class Puppet {
   }
 
   drive(input, dt) {
+    this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
+    this.heavyRecovery = Math.max(0, this.heavyRecovery - dt);
     this.stagger = Math.max(0, this.stagger - dt);
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.jumpLock = Math.max(0, this.jumpLock - dt);
@@ -302,7 +330,7 @@ export class Puppet {
     const swing = smooth(windEnd - 0.04, windEnd + 0.23, t) * (1 - smooth(0.75, 1, t));
     const wind = smooth(0, windEnd - 0.09, t) * (1 - smooth(windEnd - 0.04, windEnd + 0.16, t));
     const fatigue = clamp(1 - this.stagger * 2.4, 0.06, 1);
-    const speed = (this.dash > 0 ? 7.5 : attack ? 2.45 : 4.65) * this.speedScale;
+    const speed = (this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 : attack ? 2.45 : 4.65) * this.speedScale;
     let ax = input.x / Math.max(1, moving),
       az = input.z / Math.max(1, moving);
     if (this.dash > 0) {
@@ -316,13 +344,13 @@ export class Puppet {
     driveForce.scale(gain, driveForce);
     if (!this.seated) this.core.applyForce(driveForce, offset.set(0, this.grounded ? -0.51 : 0, 0));
     if (!this.seated && attack && !attack.lunged && t >= windEnd && attack.kind !== 'stone') {
-      const push = attack.kind === 'heavy' ? 31 : attack.kind === 'branch' ? 14 : 10;
+      const push = attack.kind === 'heavy' ? 18 : attack.kind === 'branch' ? 14 : 10;
       this.core.applyImpulse(new Vec3(Math.sin(this.heading) * push, 0, Math.cos(this.heading) * push));
       attack.lunged = true;
     }
     this.phase += dt * Math.min(14, Math.hypot(v.x, v.z) * 3.2);
     const gait = Math.sin(this.phase) * Math.min(1, moving) * (attack ? 0.33 : 1);
-    const pitch = this.dash > 0 ? 0.2 : attack?.kind === 'heavy' ? -0.15 * wind + 0.35 * swing : 0.07 * moving;
+    const pitch = this.heavyRecovery > 0 ? 0.28 : this.dash > 0 ? 0.2 : attack?.kind === 'heavy' ? -0.15 * wind + 0.35 * swing : 0.07 * moving;
     desired.setFromEuler(pitch, this.heading, 0, 'YXZ');
     poseMuscle(this.core, desired, 193 * fatigue, 20 * (0.26 + 0.74 * fatigue));
     for (const part of LIMBS.slice(1)) {
