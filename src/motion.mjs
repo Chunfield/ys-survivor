@@ -1,9 +1,9 @@
-import { START, GROUND, WATER, TARGET, RESIDENT, SURFACES, floorAt, blockedAt } from './world.mjs';
+import { START, GROUND, WATER, TARGET, RESIDENT, DOCK_SURFACES, floorAt, blockedAt } from './world.mjs';
 
 const RUN_SPEED = 5.05, JUMP_SPEED = 8.05, GRAVITY = 21, DASH_TIME = 0.18;
 const FOOT_RADIUS = 0.21;
 
-export function makeMover(spawn = START, surfaces = SURFACES) {
+export function makeMover(spawn = START, surfaces = DOCK_SURFACES) {
   const floor = floorAt(spawn.x, spawn.z, surfaces);
   const p = { ...spawn, y: floor, vx: 0, vz: 0, vy: 0, grounded: true, landing: 0, dash: 0 };
   let grace = 0.09, jumpBuffer = 0, cooldown = 0, airDashUsed = false, dashX = 0, dashZ = 1;

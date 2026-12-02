@@ -8,7 +8,10 @@ export function gameRoute(href) {
   const url = new URL(href);
   const room = isHttp(url) ? roomCode(url.searchParams.get('room')) : null;
   if (room) return { mode: 'online', room };
-  return { mode: url.searchParams.get('mode') === 'solo' ? 'solo' : 'menu', room: null };
+  if (url.searchParams.get('mode') === 'solo') {
+    return { mode: 'solo', area: url.searchParams.get('area') === 'dock' ? 'dock' : 'ring', room: null };
+  }
+  return { mode: 'menu', room: null };
 }
 
 export function menuURL(href) {
@@ -18,9 +21,10 @@ export function menuURL(href) {
   return url;
 }
 
-export function soloURL(href, opponents = 1) {
+export function soloURL(href, opponents = 1, area = 'ring') {
   const url = menuURL(href);
   url.searchParams.set('mode', 'solo');
+  if (area === 'dock') url.searchParams.set('area', 'dock');
   const count = sparringCount(opponents);
   if (count > 1) url.searchParams.set('bots', String(count));
   return url;
@@ -82,8 +86,11 @@ export function setupMenu(href, navigate = url => location.assign(url.href)) {
   const byId = id => document.getElementById(id);
   const multiplayer = byId('choose-online'), lobby = byId('room-lobby');
   const form = byId('join-form'), code = byId('join-code'), issue = byId('code-issue');
-  const opponents = byId('sparring-count'), solo = byId('choose-solo');
-  const updateSolo = () => { solo.href = soloURL(href, opponents.value).href; };
+  const opponents = byId('sparring-count'), solo = byId('choose-solo'), practice = byId('choose-practice');
+  const updateSolo = () => {
+    solo.href = soloURL(href, opponents.value).href;
+    practice.href = soloURL(href, opponents.value, 'dock').href;
+  };
   opponents.addEventListener('change', updateSolo);
   updateSolo();
   byId('local-host-help').hidden = isHttp(new URL(href));

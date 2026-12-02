@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND, WATER, TARGET, RESIDENT, SURFACES, blockedAt, floorAt, surfaceAt, topAt, safeDrop, touchesTarget } from './world.mjs';
+import { GROUND, WATER, TARGET, RESIDENT, DOCK_SURFACES, blockedAt, floorAt, surfaceAt, topAt, safeDrop, touchesTarget } from './world.mjs';
 export const WEAPONS = {
   fist: { name: '徒手', action: '轻拳' },
   branch: { name: '树枝', action: '挥击' },
@@ -50,7 +50,7 @@ export function stoneModel() {
   return mesh;
 }
 
-export function makeWeapons(scene, grip, surfaces = SURFACES) {
+export function makeWeapons(scene, grip, surfaces = DOCK_SURFACES) {
   const items = [], previous = new THREE.Vector3();
   const stone = stoneModel();
   const normalRing = new THREE.MeshBasicMaterial({ color: 0xbf9558, transparent: true, opacity: 0.75, depthWrite: false });

@@ -9,7 +9,7 @@ function deck(kind, x0, x1, z0, z1, rise, base, slopeX = 0, slopeZ = 0) {
   return { kind, x0, x1, z0, z1, y: GROUND + rise, base, slopeX, slopeZ };
 }
 
-export const SURFACES = [
+export const DOCK_SURFACES = [
   deck('quay', -7.35, 4.20, -4.8, 4.15, 0, WATER - 0.5),
   deck('jetty', -1.4, 1.65, 4.15, 6.55, 0, GROUND - 0.30),
   deck('pier', 5.85, 9.75, -3.95, 2.95, 0.48, GROUND + 0.15),
@@ -19,7 +19,7 @@ export const SURFACES = [
   deck('crate', -6.60, -5.10, 2.10, 3.40, 0.74, GROUND),
   deck('crate', 7.55, 9.10, -3.20, -1.72, 1.24, GROUND + 0.48),
 ];
-// A second, floating cargo deck west of the quay. Its open edges are the PvE ring.
+// The floating cargo deck is the entire PvE arena.
 export const RING_DECK = deck('arena', -32.85, -8.85, -8.2, 7.8, 0.19, WATER + 0.24);
 export const RING_X = (RING_DECK.x0 + RING_DECK.x1) / 2;
 export const RING_Z = (RING_DECK.z0 + RING_DECK.z1) / 2;
@@ -52,24 +52,20 @@ export const CARGO_ROUTES = [
   },
 ];
 export const BOUT_SURFACES = [RING_DECK, ...CARGO_ROUTES.flatMap(route => [route.step, route.high])];
-export const RING_SURFACES = [...SURFACES, ...BOUT_SURFACES];
-// The gangway is lowered for free practice and retracted for a ring-out bout.
-const gangway = deck('bridge', RING_DECK.x1, SURFACES[0].x0, 0.10, 1.40, RING_DECK.y-GROUND,
-  GROUND-0.16, (GROUND-RING_DECK.y)/(SURFACES[0].x0-RING_DECK.x1));
-export const PRACTICE_SURFACES = [...RING_SURFACES, gangway];
+
 export function boundsOf(surfaces) {
   return {
     left: Math.min(...surfaces.map(s => s.x0)), right: Math.max(...surfaces.map(s => s.x1)),
     back: Math.min(...surfaces.map(s => s.z0)), front: Math.max(...surfaces.map(s => s.z1)),
   };
 }
-export const BOUNDS = boundsOf(SURFACES);
+export const BOUNDS = boundsOf(DOCK_SURFACES);
 
 export function topAt(s, x, z) {
   return s.y + (x - s.x0) * s.slopeX + (z - s.z0) * s.slopeZ;
 }
 
-export function surfaceAt(x, z, surfaces = SURFACES) {
+export function surfaceAt(x, z, surfaces = DOCK_SURFACES) {
   let y = -Infinity, surface = null;
   for (const s of surfaces) {
     if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1) continue;
@@ -79,13 +75,13 @@ export function surfaceAt(x, z, surfaces = SURFACES) {
   return surface;
 }
 
-export function floorAt(x, z, surfaces = SURFACES) {
+export function floorAt(x, z, surfaces = DOCK_SURFACES) {
   const surface = surfaceAt(x, z, surfaces);
   return surface ? topAt(surface, x, z) : -Infinity;
 }
 
 // A capsule can follow the grade of a ramp but cannot run up a container wall.
-export function blockedAt(x, z, footY, radius, stepHeight = 0.115, surfaces = SURFACES) {
+export function blockedAt(x, z, footY, radius, stepHeight = 0.115, surfaces = DOCK_SURFACES) {
   for (const s of surfaces) {
     const px = Math.max(s.x0, Math.min(s.x1, x)), pz = Math.max(s.z0, Math.min(s.z1, z));
     if ((px - x) ** 2 + (pz - z) ** 2 < radius * radius && topAt(s, px, pz) > footY + stepHeight) return true;
@@ -94,7 +90,7 @@ export function blockedAt(x, z, footY, radius, stepHeight = 0.115, surfaces = SU
 }
 
 // Saved or dropped supplies need a reachable point even if their old coordinates are now water.
-export function safeDrop(point, inset = 0.16, surfaces = SURFACES) {
+export function safeDrop(point, inset = 0.16, surfaces = DOCK_SURFACES) {
   if (Number.isFinite(floorAt(point.x, point.z, surfaces))) return point;
   let x = START.x, z = START.z, best = Infinity;
   for (const s of surfaces) {

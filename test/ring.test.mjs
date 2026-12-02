@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { Vec3 } from 'cannon-es';
+import { RaycastResult, Vec3 } from 'cannon-es';
 import * as THREE from 'three';
 import { makeActor } from '../src/actor.mjs';
 import { makeMover } from '../src/motion.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
-import { STEP, impact } from '../src/ring-physics.mjs';
+import { FLOOR_GROUP, STEP, impact, makeRingWorld } from '../src/ring-physics.mjs';
 import { makeRingView } from '../src/ring-view.mjs';
+import { addEnvironment } from '../src/scenery.mjs';
 import {
   GROUND,
+  START,
+  WATER,
   RING_DECK,
   RING_X,
   RING_Z,
-  RING_SURFACES,
-  PRACTICE_SURFACES,
+  BOUT_SURFACES,
+  DOCK_SURFACES,
   floorAt,
   seededRandom,
 } from '../src/world.mjs';
@@ -38,13 +41,45 @@ function place(fighter, x, coreY, z) {
   fighter.readPose();
 }
 
-test('the practice gangway connects the playable quay and the enlarged floating deck, then retracts for bouts', () => {
-  const mover = makeMover({ x: -7, z: 0.8 }, PRACTICE_SURFACES);
-  for (let i = 0; i < 66; i++) mover.step({ x: -1, z: 0 }, 1 / 60, 1, 0, -Math.PI / 2);
-  assert.ok(mover.player.grounded && mover.player.x < RING_DECK.x1 - 1);
-  assert.equal(mover.player.y, RING_DECK.y);
-  assert.equal(floorAt(-8, 0.8, RING_SURFACES), -Infinity);
-  assert.ok(floorAt(-8, 0.8, PRACTICE_SURFACES) > GROUND);
+test('each scene draws the same ground it collides with, with open water in place of the other map', t => {
+  // Textures need a canvas to initialise. The scene meshes and both raycasts are real.
+  const original = globalThis.document;
+  const ink = new Proxy({}, { get: () => () => {} });
+  globalThis.document = { createElement: () => ({ getContext: () => ink }) };
+  t.after(() => { if (original) globalThis.document = original; else delete globalThis.document; });
+
+  const { world } = makeRingWorld();
+  const channel = (RING_DECK.x1 + DOCK_SURFACES[0].x0) / 2;
+  const points = [[START.x, START.z], [channel, 0.75], [RING_X, RING_Z],
+    ...BOUT_SURFACES.slice(1).map(s => [(s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2])];
+  for (const inRing of [true, false]) {
+    const scene = new THREE.Scene();
+    const { surfaces } = addEnvironment(scene, new THREE.Vector3(), inRing);
+    assert.equal(surfaces, inRing ? BOUT_SURFACES : DOCK_SURFACES);
+    assert.equal(scene.getObjectByName(inRing ? 'quay' : 'arena'), undefined);
+    scene.updateMatrixWorld(true);
+    for (const [x, z] of points) {
+      const expected = floorAt(x, z, surfaces);
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0));
+      const [hit] = ray.intersectObjects(scene.children);
+      assert.ok(Math.abs(hit.point.y - (Number.isFinite(expected) ? expected : WATER)) < 0.0001);
+      if (inRing) {
+        const contact = new RaycastResult();
+        world.raycastClosest(new Vec3(x, 10, z), new Vec3(x, -5, z), { collisionFilterMask: FLOOR_GROUP }, contact);
+        assert.equal(contact.hasHit, Number.isFinite(expected));
+        if (contact.hasHit) assert.ok(Math.abs(contact.hitPointWorld.y - expected) < 0.0001);
+      }
+    }
+  }
+});
+
+test('walking off the old gangway entrance drops YS into the water and respawns on the practice quay', () => {
+  const mover = makeMover();
+  Object.assign(mover.player, { x: DOCK_SURFACES[0].x0 + 0.35, z: 0.75 });
+  for (let i = 0; i < 90; i++) {
+    if (mover.step({ x: -1, z: 0 }, 1 / 60, 1, 0, -Math.PI / 2).respawned) break;
+  }
+  assert.deepEqual([mover.player.x, mover.player.y, mover.player.z], [START.x, GROUND, START.z]);
 });
 
 test('a real AI wins against an idle player, and a player can win the rematch using the normal branch input', () => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GROUND, WATER, TARGET, SURFACES, RING_DECK, RING_X, CARGO_ROUTES, seededRandom } from './world.mjs';
+import { GROUND, WATER, TARGET, DOCK_SURFACES, BOUT_SURFACES, RING_DECK, RING_X, CARGO_ROUTES, seededRandom } from './world.mjs';
+import { addTerrain } from './terrain.mjs';
 
 const up = new THREE.Vector3(0, 1, 0);
 class Batch {
@@ -153,7 +154,7 @@ function cargoDetails(b, s) {
 }
 
 function moorings(b) {
-  for (const s of SURFACES) {
+  for (const s of DOCK_SURFACES) {
     if (s.kind === 'container' || s.kind === 'crate') cargoDetails(b, s);
     if (s.kind !== 'jetty' && s.kind !== 'pier') continue;
     for (const x of [s.x0 + 0.18, s.x1 - 0.18]) for (const z of [s.z0 + 0.20, s.z1 - 0.20]) {
@@ -228,16 +229,26 @@ function bargeFenders(b) {
   }
 }
 
-export function addScenery(scene, playerCenter, hasBarge = false) {
-  const b = new Batch(scene,playerCenter);
-  moorings(b);
-  harbourCrane(b);
-  if (hasBarge) bargeFenders(b);
+function warehouses(b) {
   const random = seededRandom(42);
   for (let i=0;i<20;i++) {
     const x=-27+i*2.9, z=-17-random()*6, h=1.8+random()*3.4;
     b.put('box',x,WATER+h/2,z,2.5+random()*1.4,h,3.8, i%3 ? 0x788d8d : 0x9a9984);
     if (i%3===0) b.put('rod',x+0.65,WATER+h+0.85,z,0.18,1.7,0.18,0x7b8986);
   }
+}
+
+export function addEnvironment(scene, playerCenter, inRing) {
+  const surfaces = inRing ? BOUT_SURFACES : DOCK_SURFACES;
+  const water = addTerrain(scene, surfaces);
+  const b = new Batch(scene, playerCenter);
+  if (inRing) {
+    bargeFenders(b);
+  } else {
+    moorings(b);
+    harbourCrane(b);
+    warehouses(b);
+  }
   b.finish();
+  return { surfaces, water };
 }

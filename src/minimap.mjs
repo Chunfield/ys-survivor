@@ -1,6 +1,6 @@
-import { boundsOf, SURFACES, TARGET, RESIDENT } from './world.mjs';
+import { boundsOf, TARGET, RESIDENT } from './world.mjs';
 
-export function makeMinimap(canvas, surfaces = SURFACES, inRing = false) {
+export function makeMinimap(canvas, surfaces, inRing) {
   const W = 284, H = 212;
   const bounds = boundsOf(surfaces);
   const scale = Math.min((W - 24) / (bounds.right - bounds.left), (H - 24) / (bounds.front - bounds.back));

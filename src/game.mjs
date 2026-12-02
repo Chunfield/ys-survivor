@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { START, GROUND, boundsOf, RESIDENT, SURFACES, RING_SURFACES, BOUT_SURFACES, RING_X, PRACTICE_SURFACES } from './world.mjs';
-import { addTerrain, makeFootShadow } from './terrain.mjs';
-import { addScenery } from './scenery.mjs';
+import { START, GROUND, boundsOf, RESIDENT, RING_X } from './world.mjs';
+import { makeFootShadow } from './terrain.mjs';
+import { addEnvironment } from './scenery.mjs';
 import { loadActorFactory, makeActor } from './actor.mjs';
 import { makeCombat } from './combat.mjs';
 import { WEAPONS } from './weapons.mjs';
@@ -107,16 +107,14 @@ async function start(room, ring, botCount) {
   sun.shadow.bias = -0.00016;
   scene.add(sun, sun.target);
   const playerCenter = new THREE.Vector3();
-  const surfaces = room ? SURFACES : ring ? RING_SURFACES : PRACTICE_SURFACES;
+  const { surfaces, water } = addEnvironment(scene, playerCenter, ring);
   const bounds = boundsOf(surfaces);
-  const water = addTerrain(scene,surfaces);
   const updateShadow = ring ? null : makeFootShadow(scene,surfaces);
   if (ring) {
     sun.position.x += RING_X;
     sun.target.position.x = RING_X;
   }
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  addScenery(scene, playerCenter, !room);
   const source = document.querySelector('#doll-bytes'), npcSource = document.getElementById('supply-actor-data');
   function decode(element) {
     return Uint8Array.from(atob(element.textContent.trim()), c => c.charCodeAt(0)).buffer;
@@ -129,7 +127,7 @@ async function start(room, ring, botCount) {
   const createSession = room ? makeOnlineSession : ring ? makeRingSession : makePracticeSession;
   session = createSession({ scene, actor, createActor, resident, hud, room, calm, botCount, resetInput: input.reset });
   const { player } = session;
-  const minimap = makeMinimap(hud.querySelector('#map'), ring ? BOUT_SURFACES : surfaces, ring);
+  const minimap = makeMinimap(hud.querySelector('#map'), surfaces, ring);
   const aim = new THREE.Vector3(START.x, GROUND + 0.47, START.z * 0.17);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 95);
   const cameraTarget = new THREE.Vector3();
@@ -212,22 +210,22 @@ const route = gameRoute(location.href);
 if (route.mode === 'menu') {
   setupMenu(location.href);
 } else {
-  const practice = route.mode === 'solo' && new URL(location.href).searchParams.get('area') === 'dock';
+  const ring = route.area === 'ring';
   const botCount = new URL(location.href).searchParams.get('bots');
-  const ring = route.mode === 'solo' && !practice;
-  const modeName = ring ? '单人 · 浮台擂台' : practice ? '单人 · 码头练习' : '联机对战';
+  const modeName = ring ? '单人 · 浮台擂台' : route.area === 'dock' ? '单人 · 码头练习' : '联机对战';
   document.title = 'YS Survivor · ' + modeName;
   document.getElementById('title-menu').hidden = true;
   document.getElementById('play-header').hidden = false;
   document.getElementById('play-mode').textContent = modeName;
   if (route.mode === 'solo') {
     const area = document.getElementById('solo-area-link');
-    const destination = soloURL(location.href, botCount);
-    if (ring) destination.searchParams.set('area', 'dock');
+    const destination = soloURL(location.href, botCount, ring ? 'dock' : 'ring');
     area.hidden = false; area.href = destination.href;
     area.textContent = ring ? '码头练习' : '进入擂台';
     if (ring) {
-      canvas.setAttribute('aria-label','松湾码头浮台擂台');
+      status.textContent = '正在进入浮台擂台…';
+      document.getElementById('bout-practice').href = destination.href;
+      canvas.setAttribute('aria-label','浮台擂台');
       document.getElementById('instructions').textContent = '将全部陪练打下浮台获胜。WASD 或方向键移动，朝跳台按空格起跳。J 攻击，站稳时按 K 重推，推空后需要收招。1、2、3 切换武器。E 拾取，拿到功能饮料后长按 J 五秒获得强化。靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
     }
   }

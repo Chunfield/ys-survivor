@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SURFACES, RING_PAD, CARGO_ROUTES, WATER, seededRandom, surfaceAt, topAt } from './world.mjs';
+import { RING_PAD, CARGO_ROUTES, WATER, seededRandom, surfaceAt, topAt } from './world.mjs';
 
 const colors = {
   quay: ['#9ca5a0', '#637775'], jetty: ['#bb9874', '#795b46'], pier: ['#b59875', '#755f4c'],
@@ -152,12 +152,12 @@ function addWater(scene) {
   return texture;
 }
 
-export function addTerrain(scene, surfaces = SURFACES) {
+export function addTerrain(scene, surfaces) {
   surfaces.forEach((s,index) => addDeck(scene,s,index));
   return addWater(scene);
 }
 
-export function makeFootShadow(scene, surfaces = SURFACES) {
+export function makeFootShadow(scene, surfaces) {
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
   const ctx = canvas.getContext('2d'), grad = ctx.createRadialGradient(32,32,1,32,32,32);
   grad.addColorStop(0,'rgba(33,52,57,.80)'); grad.addColorStop(0.55,'rgba(33,52,57,.47)');

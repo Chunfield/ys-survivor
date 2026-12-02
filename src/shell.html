@@ -93,7 +93,7 @@
         <div class="title-place"><span class="emblem" aria-hidden="true"></span>松湾货运码头</div>
         <h1 id="menu-title" aria-label="YS Survivor"><span>YS</span><span>SURVIVOR</span></h1>
         <nav class="mode-choices" aria-label="选择游戏模式">
-          <label class="sparring-choice" for="sparring-count">陪练人数
+          <label class="sparring-choice" for="sparring-count">擂台陪练人数
             <select id="sparring-count">
               <option value="1">1 名</option><option value="2">2 名</option><option value="3">3 名</option>
               <option value="4">4 名</option><option value="5">5 名</option>
@@ -101,7 +101,12 @@
           </label>
           <a class="mode-choice mode-solo" id="choose-solo" href="?mode=solo">
             <span class="mode-symbol" aria-hidden="true"><i></i></span>
-            <span class="mode-text"><strong>单人模式</strong><small>浮台擂台 · 将全部陪练打落水</small></span>
+            <span class="mode-text"><strong>浮台擂台</strong><small>单人对战 · 将全部陪练打落水</small></span>
+            <span class="mode-arrow" aria-hidden="true"></span>
+          </a>
+          <a class="mode-choice mode-practice" id="choose-practice" href="?mode=solo&amp;area=dock">
+            <span class="mode-symbol target-symbol" aria-hidden="true"></span>
+            <span class="mode-text"><strong>码头练习</strong><small>自由练习 · 拾取武器、击打木桩</small></span>
             <span class="mode-arrow" aria-hidden="true"></span>
           </a>
           <button class="mode-choice mode-online" type="button" id="choose-online" aria-haspopup="dialog" aria-controls="room-lobby" disabled>
@@ -150,7 +155,7 @@
       <section id="bout-result" role="region" aria-labelledby="bout-outcome" hidden>
         <p id="bout-verdict"></p><h2 id="bout-outcome"></h2>
         <button type="button" id="bout-again">再来一局</button>
-        <a href="?mode=solo&amp;area=dock">去码头练习</a>
+        <a id="bout-practice" href="?mode=solo&amp;area=dock">去码头练习</a>
       </section>
       <aside class="map-wrap" aria-label="小地图"><canvas id="map" aria-label="码头俯视图，箭头标出 YS，浅绿菱形标出补给员，圆点标出地上的武器"></canvas><span class="north" aria-hidden="true">N</span></aside>
       <div class="belt" role="group" aria-label="武器物品栏">

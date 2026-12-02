@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { START, PRACTICE_SURFACES, touchesTarget } from './world.mjs';
+import { touchesTarget } from './world.mjs';
 import { makeMover } from './motion.mjs';
 import { BRANCH_TIP, makeWeapons } from './weapons.mjs';
 import { makePracticeTarget } from './scenery.mjs';
 import { ATTACKS as attacks } from './match-rules.mjs';
 
 export function makeCombat(scene, actor) {
-  const mover = makeMover(START,PRACTICE_SURFACES), player = mover.player, weapons = makeWeapons(scene, actor.grip, PRACTICE_SURFACES);
+  const mover = makeMover(), player = mover.player, weapons = makeWeapons(scene, actor.grip);
   const target = makePracticeTarget(scene);
   const palm = new THREE.Vector3(), tip = new THREE.Vector3(), lastPalm = new THREE.Vector3(), lastTip = new THREE.Vector3();
   let heading = actor.root.rotation.y, attack = null, buffered = false, nextLeft = false;
