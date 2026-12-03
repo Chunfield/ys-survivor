@@ -3,7 +3,9 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const here = (path) => new URL(path, import.meta.url);
-const [bundle, model, npc, template, matchStyle, menuStyle, ringStyle, cover, license, physicsLicense] = await Promise.all([
+const licenses = ['three/LICENSE', 'cannon-es/LICENSE', 'peerjs/LICENSE', 'peerjs-js-binarypack/LICENSE',
+  'webrtc-adapter/LICENSE.md', 'sdp/LICENSE', 'eventemitter3/LICENSE', '@msgpack/msgpack/LICENSE'];
+const [bundle, model, npc, template, matchStyle, menuStyle, ringStyle, cover, notices] = await Promise.all([
   build({
     entryPoints: [fileURLToPath(here('src/game.mjs'))],
     bundle: true,
@@ -20,8 +22,8 @@ const [bundle, model, npc, template, matchStyle, menuStyle, ringStyle, cover, li
   readFile(here('src/menu.css'), 'utf8'),
   readFile(here('src/ring.css'), 'utf8'),
   readFile(here('src/art/menu-brawl.webp')),
-  readFile(here('node_modules/three/LICENSE'), 'utf8'),
-  readFile(here('node_modules/cannon-es/LICENSE'), 'utf8'),
+  Promise.all(licenses.map(async file =>
+    file.slice(0, file.lastIndexOf('/')) + '\n' + await readFile(here('node_modules/' + file), 'utf8'))),
 ]);
 const code = bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const html = template
@@ -30,7 +32,7 @@ const html = template
   .replace('__CAMP_NPC__', () => npc.toString('base64'))
   .replace('__PHOTO_DOLL__', () => model.toString('base64'))
   .replace('__GAME_CODE__', () => code)
-  .replace('</head>', () => '<!-- Three.js\n' + license + '\ncannon-es\n' + physicsLicense + '-->\n</head>');
+  .replace('</head>', () => '<!--\n' + notices.join('\n') + '-->\n</head>');
 const pending = here('.index-' + process.pid + '.tmp');
 try {
   await writeFile(pending, html);

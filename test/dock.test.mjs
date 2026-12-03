@@ -4,7 +4,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { makeMover } from '../src/motion.mjs';
 import { makeCombat } from '../src/combat.mjs';
-import { JET_FUEL_SECONDS } from '../src/jetpack.mjs';
+import { JET_FUEL_CAPACITY, Jetpack } from '../src/jetpack.mjs';
 import { makePracticePartners } from '../src/practice.mjs';
 import { START, GROUND, RESIDENT, PRACTICE_SURFACES, BOUT_SURFACES, JUMP_ISLAND, dropAtFeet, floorAt, surfaceAt } from '../src/world.mjs';
 
@@ -31,7 +31,60 @@ test('the cargo ramp and bridge are walkable, the open channel requires a jump',
 
 const still = { x: 0, z: 0, commands: [] };
 
-test('practice flight steers in both axes, spends only airborne thrust time and refuels on the ground', () => {
+function practiceDriver(partners) {
+  const actor = { root: new THREE.Group(), grip: new THREE.Group(), leftPalm: new THREE.Group(), tick() {} };
+  const combat = makeCombat(new THREE.Scene(), actor, partners);
+  const { player, chair } = combat;
+  for (let i = 0; i < 60 && combat.vehicleInReach() !== chair; i++) {
+    combat.step({ x: chair.home.x - player.x, z: chair.home.z - player.z }, 1 / 60);
+  }
+  combat.act('ride', still);
+  assert.equal(chair.rider, player);
+  return combat;
+}
+
+test('the practice wheelchair drives across the enlarged quay and returns to its parking spot after a fall', () => {
+  const combat = practiceDriver(), { player, chair } = combat;
+  for (const [x, z] of [[1.8, -6.85], [-11.15, -6.85], [-11.15, 0.20]]) {
+    assert.equal(floorAt(x, z, PRACTICE_SURFACES), GROUND);
+    assert.equal(floorAt(x, z), -Infinity);
+    for (let i = 0; i < 360; i++) {
+      const dx = x - player.x, dz = z - player.z, distance = Math.hypot(dx, dz);
+      if (distance < 0.30) break;
+      combat.step({ x: dx / distance, z: dz / distance }, 1 / 60);
+    }
+    assert.ok(player.seated && chair.grounded && Math.hypot(player.x - x, player.z - z) < 0.30);
+  }
+  assert.ok(Math.abs(chair.roll) > 20);
+  for (let i = 0; i < 200 && chair.rider; i++) combat.step({ x: -1, z: 0, dashHeld: true }, 1 / 60);
+  assert.ok(!chair.rider && !player.seated && player.grounded);
+  assert.deepEqual([player.x, player.z], [START.x, START.z]);
+  assert.deepEqual([chair.body.position.x, chair.body.position.z], [chair.home.x, chair.home.z]);
+});
+
+test('holding dash in the practice chair rams a real sparring partner, then F dismounts on safe ground', () => {
+  const partners = makePracticePartners(() => ({ root: new THREE.Group(), height: 1.95, tick() {} }));
+  partners.setCount(1);
+  const combat = practiceDriver(partners), { chair, player } = combat, partner = partners.active[0];
+  Object.assign(partner.player, { x: chair.home.x, y: GROUND, z: -2.1 });
+  combat.act('jump', still);
+  let ramming = false, struck = false;
+  for (let i = 0; i < 70; i++) {
+    combat.step({ x: 0, z: -1, dashHeld: true }, 1 / 60);
+    partners.step(player, combat.shove, 1 / 60);
+    ramming ||= chair.ramming;
+    struck ||= partner.stagger > 0.5 && partner.player.vy > 0;
+  }
+  assert.ok(ramming && struck && partner.player.z < -3);
+  for (let i = 0; i < 30; i++) combat.step(still, 1 / 60);
+  combat.act('ride', still);
+  assert.ok(!chair.rider && !player.seated && !chair.ramming);
+  assert.equal(player.y, floorAt(player.x, player.z, PRACTICE_SURFACES));
+  const distance = Math.hypot(player.x - chair.body.position.x, player.z - chair.body.position.z);
+  assert.ok(distance > 1 && distance < 1.7);
+});
+
+test('practice flight steers in both axes, burns half a unit per second and keeps spent fuel across landings and respawns', () => {
   const actor = { root: new THREE.Group(), grip: new THREE.Group(), leftPalm: new THREE.Group(), tick() {} };
   const combat = makeCombat(new THREE.Scene(), actor), { player, jetpack } = combat;
   const advance = (frames, input = {}) => {
@@ -44,12 +97,13 @@ test('practice flight steers in both axes, spends only airborne thrust time and 
   assert.equal(jetpack.equipped, true);
   combat.act('jump', still);
   advance(5, { jumpHeld: true });
-  assert.ok(player.y > GROUND && jetpack.fuel === JET_FUEL_SECONDS);
+  assert.ok(player.y > GROUND && jetpack.fuel === JET_FUEL_CAPACITY);
   advance(90);
   assert.ok(player.grounded);
   combat.act('jump', still);
   advance(48, { jumpHeld: true, x: 1 });
   assert.ok(jetpack.thrusting && player.y > GROUND + 2.5 && player.x > jetpack.home.x + 2);
+  assert.ok(Math.abs(jetpack.fuel - (JET_FUEL_CAPACITY - (48 / 60 - 0.15) * 0.5)) < 1e-9);
   const z = player.z;
   advance(35, { jumpHeld: true, z: -1 });
   assert.ok(player.z < z - 1.8 && player.y < jetpack.ceiling + 0.25);
@@ -57,21 +111,35 @@ test('practice flight steers in both axes, spends only airborne thrust time and 
   advance(22);
   assert.ok(!jetpack.thrusting && !player.grounded && player.vy < 0);
   assert.equal(jetpack.fuel, airborneFuel);
-  advance(330, { jumpHeld: true });
-  assert.ok(player.grounded && !jetpack.thrusting && jetpack.fuel === 0);
-  advance(60);
-  assert.ok(Math.abs(jetpack.fuel - 0.5) < 1e-6);
-  const remaining = jetpack.fuel;
+  advance(600);
+  assert.ok(player.grounded && jetpack.fuel === airborneFuel);
   combat.act('ride', still);
   assert.ok(!jetpack.equipped && jetpack.position.y === floorAt(jetpack.position.x, jetpack.position.z, PRACTICE_SURFACES));
+  advance(180);
   combat.act('ride', still);
-  assert.ok(jetpack.equipped && jetpack.fuel === remaining);
-  advance(430);
-  assert.equal(jetpack.fuel, JET_FUEL_SECONDS);
+  assert.ok(jetpack.equipped && jetpack.fuel === airborneFuel);
+  advance(550, { jumpHeld: true });
+  assert.ok(player.grounded && !jetpack.thrusting && jetpack.fuel === 0);
+  advance(500);
+  assert.equal(jetpack.fuel, 0);
   Object.assign(player, { x: 40, vy: -4, grounded: false });
   advance(120);
   assert.ok(!jetpack.equipped && player.grounded);
   assert.deepEqual(jetpack.position, jetpack.home);
+  assert.equal(jetpack.fuel, 0);
+});
+
+test('a full jetpack supplies exactly eight seconds of thrust, including the final partial step', () => {
+  for (const hz of [30, 60, 90, 144]) {
+    const pack = new Jetpack(START, PRACTICE_SURFACES);
+    pack.toggle({ ...START, y: GROUND }, true, 0);
+    let powered = 0;
+    for (let i = 0; i < hz * 9; i++) powered += pack.throttle(true, false, 1 / hz, false) / hz;
+    assert.ok(Math.abs(powered - 8) < 1e-9);
+    assert.equal(pack.fuel, 0);
+    assert.equal(pack.throttle(false, true, 60, false), 0);
+    assert.equal(pack.fuel, 0);
+  }
 });
 
 test('foot drops stay on the current platform at a ledge and sit flush with ramps', () => {

@@ -1,7 +1,8 @@
-import { makeMover } from './motion.mjs';
+import { makeMover, liftWithShovel } from './motion.mjs';
 import { stickBolt, uprightAnchor } from './bolts.mjs';
 import { makeBoltPins } from './bolt-view.mjs';
-import { ATTACKS, BOLT_SHOVE, FIREBALL } from './match-rules.mjs';
+import { ATTACKS, BOLT_SHOVE, FIREBALL, shovelImpact } from './match-rules.mjs';
+import { YS_MODIFIERS } from './character-stats.mjs';
 import { GROUND, PRACTICE_SURFACES, SPARRING_PADS, TARGET, floorAt, practiceCount, touchesTarget } from './world.mjs';
 
 const starts = [[2.6, -2.7], [-6.9, -0.75], [2.8, 2.8], [-2.0, -4.7], [-7.8, 2.9]];
@@ -53,14 +54,16 @@ export function makePracticePartners(createPartner) {
       active.push(partner);
     }
   }
-  function hit(a, b, radius, dx, dz, kind) {
+  function hit(a, b, radius, dx, dz, kind, heldSeconds) {
     for (const partner of active) {
       const p = partner.player;
       if (!touchesTarget(a, b, radius, { x: p.x, z: p.z, radius: 0.35, height: partner.visual.height }, p.y)) continue;
       partner.attack = null;
-      partner.stagger = kind === 'fist' ? 0.26 : 0.42;
-      partner.mover.shove(dx, dz, ATTACKS[kind]?.shove ?? (kind === 'shovel' ? 11.2 : kind === 'fist' ? 5.8 : 8.6));
-      if (kind === 'shovel' && p.grounded) { p.grounded = false; p.vy = 3.9; }
+      partner.stagger = (kind === 'fist' ? 0.26 : 0.42) * YS_MODIFIERS.hitTaken;
+      const force = shovelImpact(heldSeconds);
+      const shove = ATTACKS[kind]?.shove ?? (kind === 'shovel' ? 11.2 : kind === 'fist' ? 5.8 : 8.6);
+      partner.mover.shove(dx, dz, shove * force.knockback * YS_MODIFIERS.power);
+      if (kind === 'shovel') liftWithShovel(p, force.lift);
       return true;
     }
     return false;
@@ -68,15 +71,15 @@ export function makePracticePartners(createPartner) {
   function pin(partner, bolt, point) {
     const anchor = uprightAnchor(bolt, point, partner.player, partner.heading);
     const scale = stickBolt(partner.bolts, bolt.id, anchor);
-    partner.attack = null; partner.stagger = 0.32;
-    partner.mover.shove(bolt.vx, bolt.vz, BOLT_SHOVE * scale);
+    partner.attack = null; partner.stagger = 0.32 * YS_MODIFIERS.hitTaken;
+    partner.mover.shove(bolt.vx, bolt.vz, BOLT_SHOVE * scale * YS_MODIFIERS.power);
     partner.pins(partner.bolts);
   }
   function blast(partner, ball) {
-    partner.attack = null; partner.stagger = 0.7;
-    partner.mover.shove(ball.vx, ball.vz, FIREBALL.shove);
+    partner.attack = null; partner.stagger = 0.7 * YS_MODIFIERS.hitTaken;
+    partner.mover.shove(ball.vx, ball.vz, FIREBALL.shove * YS_MODIFIERS.power);
     partner.player.grounded = false;
-    partner.player.vy = Math.max(partner.player.vy, FIREBALL.lift);
+    partner.player.vy = Math.max(partner.player.vy, FIREBALL.lift * YS_MODIFIERS.power * YS_MODIFIERS.hitTaken);
   }
   function step(target, shove, dt) {
     for (let i = 0; i < active.length; i++) {
@@ -106,9 +109,9 @@ export function makePracticePartners(createPartner) {
       }
       const attack = partner.attack;
       if (attack) {
-        attack.progress += dt / ATTACKS.fist.duration;
+        attack.progress += dt * YS_MODIFIERS.attackRate / ATTACKS.fist.duration;
         if (!attack.hit && attack.progress >= ATTACKS.fist.from && attack.progress <= ATTACKS.fist.to && close) {
-          shove(Math.sin(partner.heading), Math.cos(partner.heading), 3.6);
+          shove(Math.sin(partner.heading), Math.cos(partner.heading), 3.6 * YS_MODIFIERS.power);
           attack.hit = true;
         }
         if (attack.progress >= 1) partner.attack = null;

@@ -22,7 +22,14 @@ export const CAMPAIGN = [
   { name: '车轮突围', weapons: [branch(-5, -2), stone(-1, -5), stone(5.5, -2), shovel(1.2, 1.8), crossbow(-2.4, 0.8), branch(islandX, 0), bajijia(3.7, -0.6)], vehicles: [chair(6.7, 1.5)] },
   { name: '高台争夺', weapons: [stone(-4, -1.5), branch(3.6, 2.8), stone(5, -5), branch(-7, 5), shovel(-3.3, 0.9), crossbow(islandX, -0.7), stone(islandX, 0.8), spellbook(2.5, -2), bajijia(-1.4, -2.1)], vehicles: [chair(-8.4, -2), jetpack(-4.7, 0.3)] },
   { name: '全员上阵', weapons: [branch(-4, 0.4), stone(-2.8, -3), shovel(4, 2.8), crossbow(5, -5), stone(-7, 5), crossbow(islandX, 0.8), shovel(-1.2, 2.1), stone(islandX, -0.8), spellbook(-2.4, 0.8), bajijia(-4.4, 2.6)], vehicles: [chair(8.5, -0.8), jetpack(-4.7, -1.3)] },
-].map((stage, i) => ({ ...stage, number: i + 1 }));
+].map((stage, i) => ({
+  ...stage, number: i + 1,
+  enemy: {
+    attackInterval: (124 - 3 * i) / 100,
+    moveSpeed: (92 + i) / 100,
+    power: (90 + i) / 100,
+  },
+}));
 
 export function campaignStage(value = 1) {
   const n = Number(value);

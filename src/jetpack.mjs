@@ -1,8 +1,9 @@
 import { dropAtFeet, floorAt } from './world.mjs';
 
-export const JET_FUEL_SECONDS = 4;
+export const JET_FUEL_CAPACITY = 4;
+export const JET_FUEL_SECONDS = 8;
 export const JET_AIR_SPEED = 6.5;
-const REFILL_SECONDS = 8;
+const BURN_PER_SECOND = JET_FUEL_CAPACITY / JET_FUEL_SECONDS;
 const IGNITION_DELAY = 0.15;
 
 export class Jetpack {
@@ -10,12 +11,12 @@ export class Jetpack {
     this.surfaces = surfaces;
     this.home = { x: home.x, y: floorAt(home.x, home.z, surfaces), z: home.z };
     this.ceiling = Math.min(...surfaces.map(s => s.y)) + 5.5;
+    this.fuel = JET_FUEL_CAPACITY;
     this.reset();
   }
   reset() {
     this.position = { ...this.home };
     this.equipped = false;
-    this.fuel = JET_FUEL_SECONDS;
     this.cutEngine();
   }
   cutEngine() {
@@ -38,19 +39,17 @@ export class Jetpack {
   }
   // Return the fraction of this simulation step actually powered, including the
   // first and last partial burn. Tapping jump never consumes propellant.
-  throttle(held, grounded, dt, blocked) {
+  throttle(held, _grounded, dt, blocked) {
     if (!this.equipped || !held || blocked) {
       this.cutEngine();
-      if (this.equipped && grounded && !held)
-        this.fuel = Math.min(JET_FUEL_SECONDS, this.fuel + dt * JET_FUEL_SECONDS / REFILL_SECONDS);
       return 0;
     }
     const delay = IGNITION_DELAY - this.holdTime;
     this.holdTime = Math.min(IGNITION_DELAY, this.holdTime + dt);
-    const burn = Math.min(this.fuel, Math.max(0, dt - delay));
-    this.fuel -= burn;
-    this.thrusting = burn > 0;
-    return this.thrusting ? burn / dt : 0;
+    const powered = Math.min(this.fuel / BURN_PER_SECOND, Math.max(0, dt - delay));
+    this.fuel -= powered * BURN_PER_SECOND;
+    this.thrusting = powered > 0;
+    return this.thrusting ? powered / dt : 0;
   }
   lift(y, vy, gravity) {
     const climb = Math.max(-2.5, Math.min(4.2, (this.ceiling - y) * 2));

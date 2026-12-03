@@ -3,7 +3,7 @@ import { BOUT_SURFACES, JUMP_ISLAND, RING_DECK, RING_X, RING_Z, dropAtFeet, floo
 import { disarmChance, IMPACT_COOLDOWN, isWeapon } from './inventory.mjs';
 import { advanceBolts, fireBolt, stickBolt } from './bolts.mjs';
 import { advanceFireballs, castFireball } from './fireballs.mjs';
-import { CROSSBOW_FIRE_RATE_SCALE, WEAPONS } from './match-rules.mjs';
+import { CROSSBOW_FIRE_RATE_SCALE, WEAPONS, shovelImpact, usesAttackHold } from './match-rules.mjs';
 import { stageCapacity } from './campaign.mjs';
 import { DrinkDrops } from './energy.mjs';
 import { Wheelchair } from './wheelchair.mjs';
@@ -35,18 +35,22 @@ export function edgeDistance(x, z) {
 }
 
 class SparringAI {
-  constructor(slot) {
+  constructor(slot, enemy) {
     this.slot = slot;
     this.lane = [0, 1, -1, 1.7, -1.7][slot];
-    this.wait = 0.5 + slot * 0.12;
+    this.attackInterval = enemy?.attackInterval ?? 1;
+    this.counterWindow = enemy ? 0.18 : Infinity;
+    this.wait = (0.5 + slot * 0.12) * this.attackInterval;
     this.time = 0;
     this.turn = 0;
     this.navigation = new CargoNavigation();
   }
+  waitAfterAttack(kind, interval) {
+    this.wait = Math.max(interval, STRIKES[kind].time) * this.attackInterval;
+  }
   think(bot, foe, dt, supplies, allies = [], weapons = null) {
     this.time += dt;
-    this.wait -= dt;
-    if (bot.chanting) return { x: 0, z: 0, commands: [], attackHeld: true };
+    this.wait -= bot.attackTimeIn(dt);
     const p = bot.core.position,
       q = foe.core.position;
     const dx = q.x - p.x,
@@ -56,6 +60,11 @@ class SparringAI {
       threatened = edgeDistance(q.x, q.z) < 1.85;
     const nx = dx / d,
       nz = dz / d;
+    if (bot.chanting) {
+      const ahead = floorAt(p.x + nx * 0.8, p.z + nz * 0.8, BOUT_SURFACES);
+      const advance = d > 5 && Math.abs(ahead - bot.player.y) < 0.25;
+      return { x: advance ? nx : 0, z: advance ? nz : 0, commands: [], attackHeld: true };
+    }
     const climb = this.navigation.approach(bot, foe);
     if (climb) return climb;
     const bank = p.x >= JUMP_ISLAND.x0 ? JUMP_ISLAND : RING_DECK;
@@ -72,12 +81,12 @@ class SparringAI {
     if (weapons && !bot.locked && this.wait <= 0 && d > 1.65 && d < 11.5) {
       const ranged = ['spellbook', 'crossbow'].find(kind => bot.inventory.slots.includes(kind));
       if (ranged) {
-        this.wait = ranged === 'spellbook' ? 1.6 : 1.03 / CROSSBOW_FIRE_RATE_SCALE;
+        this.waitAfterAttack(ranged, ranged === 'spellbook' ? 1.6 : 1.03 / CROSSBOW_FIRE_RATE_SCALE);
         return { x: 0, z: 0, facing: Math.atan2(dx, dz), attackHeld: ranged === 'spellbook', commands: [ranged, 'tap'] };
       }
     }
     if (weapons && bot.stones && !bot.locked && this.wait <= 0 && d > 2.1 && d < 5.6 && Math.abs(q.y - p.y) < 1) {
-      this.wait = 1.1;
+      this.waitAfterAttack('stone', 1.1);
       return { x: 0, z: 0, facing: Math.atan2(dx, dz), commands: ['stone', 'tap'] };
     }
     if (bot.hasDrink && d > 4.3 && (bot.drinking || !bot.boostLeft)) {
@@ -86,7 +95,7 @@ class SparringAI {
         z: 0,
         facing: Math.atan2(dx, dz),
         attackHeld: true,
-        commands: bot.drinking ? [] : bot.weapon === 'spellbook' ? ['fist', 'attack'] : ['attack'],
+        commands: bot.drinking ? [] : usesAttackHold(bot.weapon) ? ['fist', 'attack'] : ['attack'],
       };
     }
     if (this.time > 7 && d > 4.5 && !bot.boostLeft && supplies?.nearest(bot))
@@ -143,16 +152,21 @@ class SparringAI {
       }
     }
     const punish = foe.heavyRecovery > 0.12;
-    if (!evading && (this.wait <= 0 || punish) && !bot.locked && bot.upright > 0.62 &&
+    if (!evading && (this.wait <= 0 || (punish && this.wait <= this.counterWindow)) && !bot.locked && bot.upright > 0.62 &&
         d < (punish ? 1.66 : 1.49) && Math.abs(p.y - q.y) < 0.95) {
       this.turn++;
       const push = bot.canHeavy && (threatened || punish || this.turn % 3 === 0) && d < 1.38;
-      if (push) commands.push('heavy');
-      else if (bot.inventory.slots.includes('shovel')) commands.push('shovel', 'tap');
-      else if (bot.inventory.slots.includes('bajijia')) commands.push('bajijia', 'tap');
-      else if (bot.hasBranch && (weapons || punish || this.turn % 3 === 0)) commands.push('branch', 'tap');
-      else commands.push('fist', 'tap');
-      this.wait = push ? 1.08 : 0.54 + 0.10 * Math.sin(this.time * 2 + this.slot);
+      if (push) {
+        commands.push('heavy');
+        this.waitAfterAttack('heavy', 1.08);
+      } else {
+        let kind = 'fist';
+        if (bot.inventory.slots.includes('shovel')) kind = 'shovel';
+        else if (bot.inventory.slots.includes('bajijia')) kind = 'bajijia';
+        else if (bot.hasBranch && (weapons || punish || this.turn % 3 === 0)) kind = 'branch';
+        commands.push(kind, 'tap');
+        this.waitAfterAttack(kind, 0.54 + 0.10 * Math.sin(this.time * 2 + this.slot));
+      }
     }
     return { x, z, facing: Math.atan2(dx, dz), commands };
   }
@@ -178,8 +192,8 @@ export class RingBout {
     const capacity = stageCapacity(stage?.number ?? 1);
     this.you = new Puppet(world, -1, 0, Math.max(capacity, this.unlockedSlots));
     this.bots = Array.from({ length: this.botCount }, (_, slot) => {
-      const bot = new Puppet(world, 1, slot, capacity);
-      bot.brain = new SparringAI(slot);
+      const bot = new Puppet(world, 1, slot, capacity, stage?.enemy);
+      bot.brain = new SparringAI(slot, stage?.enemy);
       return bot;
     });
     this.activeBots = [...this.bots];
@@ -222,7 +236,7 @@ export class RingBout {
   }
   useVehicle() {
     const vehicle = this.vehicleInReach(), f = this.you;
-    if (!vehicle) return;
+    if (!vehicle || f.chanting || f.attack?.charging) return;
     if (vehicle === this.jetpack) {
       if (!f.locked) vehicle.toggle(f.player, f.grounded, f.heading);
     } else vehicle.toggle(f, this.activeBots);
@@ -283,10 +297,11 @@ export class RingBout {
   }
   shoot(fighter) {
     const targets = fighter === this.you ? this.activeBots.map(bot => bot.player) : [this.you.player];
+    const power = fighter.attack?.power ?? fighter.attackPower;
     if (fighter.weapon === 'spellbook') {
-      this.fireballs.push(castFireball(this.nextShot++, fighter, fighter.player, fighter.heading, targets, fighter.attackPower));
+      this.fireballs.push(castFireball(this.nextShot++, fighter, fighter.player, fighter.heading, targets, power));
     } else if (fighter.weapon === 'crossbow') {
-      this.bolts.push(fireBolt(this.nextShot++, fighter, fighter.player, fighter.heading, targets, fighter.attackPower, this.random));
+      this.bolts.push(fireBolt(this.nextShot++, fighter, fighter.player, fighter.heading, targets, power, this.random));
     }
   }
   stepShots() {
@@ -334,9 +349,9 @@ export class RingBout {
     const heading = Math.hypot(dx, dz) > 0.01 ? Math.atan2(dx, dz) : fighter.heading;
     this.launch(fighter, fighter.inventory.release(true), heading, Math.min(4.8, 1.6 + impulse * 0.036), 2.35, false);
   }
-  registerHit(source, target, kind, contact, direction, airborne = false, power = source.attackPower, knockback = 1) {
-    const impulse = impact(target, source, kind, contact, direction, airborne, power * knockback);
-    this.tryDisarm(target, STRIKES[kind].damage * power, impulse, direction.x, direction.z);
+  registerHit(source, target, kind, contact, direction, airborne = false, power = source.attackPower, knockback = 1, lift = knockback) {
+    const impulse = impact(target, source, kind, contact, direction, airborne, power * knockback, power * lift);
+    this.tryDisarm(target, STRIKES[kind].damage * power * target.hitTakenScale, impulse, direction.x, direction.z);
     this.hits.push({ kind, point: contact.point.clone(), part: contact.part, onPlayer: target === this.you });
     this.pause = Math.max(this.pause, kind === 'heavy' ? 0.05 : kind === 'branch' ? 0.028 : 0.017);
   }
@@ -357,7 +372,7 @@ export class RingBout {
         const impulse = Math.min(speed * f.core.mass, Math.abs(c.multiplier) * STEP);
         if (impulse > strongest) { strongest = impulse; dx = -sign * n.x; dz = -sign * n.z; }
       }
-      if (strongest > 8) this.tryDisarm(f, 0, strongest, dx, dz);
+      if (strongest > 8) this.tryDisarm(f, 0, strongest * f.hitTakenScale, dx, dz);
     }
   }
   projectileContacts() {
@@ -456,9 +471,9 @@ export class RingBout {
         else if (cmd === 'ride' && f === this.you) this.useVehicle();
         else f.command(cmd, intent);
       }
-      if (active) f.drinkStep(intent.attackHeld, STEP);
-      if (f === this.you) this.chair?.drive(intent, STEP);
+      if (f === this.you) this.chair?.drive(intent, STEP, f.chanting && intent.attackHeld);
       f.drive(intent, STEP, active && f === this.you ? this.jetpack : null);
+      if (active) f.drinkStep(intent.attackHeld, STEP);
       f.incomingVelocity.copy(f.core.velocity);
     }
     for (const item of this.projectiles) item.incoming.copy(item.body.velocity);
@@ -483,7 +498,11 @@ export class RingBout {
     const hits = [];
     for (const f of fighters) {
       const attack = f.attack;
-      if (!active || !attack) continue;
+      if (!active || !attack || attack.charging) continue;
+      if (f.chanting && !f.hasChantSupport) {
+        f.finishAttack();
+        continue;
+      }
       const profile = STRIKES[attack.kind],
         t = attack.age / profile.time;
       if (attack.kind === 'stone' || attack.kind === 'crossbow' || attack.kind === 'spellbook') {
@@ -502,6 +521,7 @@ export class RingBout {
         }
         if (contact) {
           attack.hit = true;
+          const force = shovelImpact(attack.heldSeconds);
           hits.push([
             f,
             target,
@@ -510,6 +530,8 @@ export class RingBout {
             { x: Math.sin(f.heading), z: Math.cos(f.heading) },
             attack.airborne,
             attack.power,
+            force.knockback,
+            force.lift,
           ]);
         }
       }

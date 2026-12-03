@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { campaignURL, gameRoute, menuURL, roomURL, setupMenu, soloURL } from '../src/menu.mjs';
+import { campaignURL, duelInviteURL, duelURL, gameRoute, menuURL, newDuelURL, roomURL, setupMenu, soloURL } from '../src/menu.mjs';
 import { readLook } from '../src/appearance.mjs';
 import { setupWardrobe } from '../src/wardrobe.mjs';
 
@@ -37,6 +37,20 @@ test('the two solo scenes have direct routes on file, localhost, LAN and GitHub 
   assert.equal(gameRoute(server + '?room=!').mode, 'menu');
   assert.equal(gameRoute(local + '?room=DOCK').mode, 'menu');
   assert.equal(soloURL(lan + '?room=DOCK#old').href, lan + '?mode=solo');
+});
+
+test('six-digit duel invites preserve the Pages path and never carry the host role to another tab', () => {
+  const pages = 'https://chunfield.github.io/ys-survivor/';
+  const created = newDuelURL(pages);
+  assert.match(created.searchParams.get('room'), /^\d{6}$/);
+  assert.equal(gameRoute(created).duelRole, 'host');
+  const invitation = duelURL(created, '012345');
+  assert.equal(invitation.pathname, '/ys-survivor/'); assert.equal(invitation.hash, '');
+  assert.equal(duelInviteURL(server, '012345').href, invitation.href);
+  assert.deepEqual(gameRoute(invitation), { mode: 'online', room: '012345', duelRole: 'guest' });
+  assert.equal(gameRoute(invitation, { duelHost: '012345' }).duelRole, 'host');
+  assert.equal(gameRoute(invitation, { duelHost: '123456' }).duelRole, 'guest');
+  assert.equal(gameRoute(pages + '?room=123&mode=duel').mode, 'menu');
 });
 
 class Control extends EventTarget {
@@ -86,6 +100,8 @@ test('the fitting room previews drafts, mixes individual items and only equips e
   assert.equal(loads, 0);
   click(get('choose-outfit'));
   const presets = get('outfit-presets').children, parts = get('outfit-slots').children;
+  assert.deepEqual(get('ys-stats').children.map(stat => stat.children.map(n => n.textContent)),
+    ['力量', '灵巧', '移速', '空控', '韧性'].map(name => [name, '5']));
   const tabs = get('outfit-tabs').children;
   const part = (slot, item) => parts[slot].children[item];
   const activeTab = index => {
@@ -161,17 +177,18 @@ test('the enabled lobby can be cancelled, validates room codes, joins a shared r
   assert.equal(get('room-lobby').open, true);
   assert.equal(get('code-issue').hidden, false);
   assert.equal(visited.length, 0);
-  get('join-code').value = '  quay_2  ';
+  get('join-code').value = '  028471  ';
   get('join-code').dispatchEvent(new Event('input'));
   get('join-form').dispatchEvent(new Event('submit', { cancelable: true }));
-  assert.equal(visited[0].href, server + '?room=QUAY_2');
+  assert.equal(visited[0].href, 'https://chunfield.github.io/ys-survivor/?room=028471&mode=duel');
   assert.equal(get('room-lobby').open, false);
   get('choose-online').dispatchEvent(new Event('click'));
   get('create-room').dispatchEvent(new Event('click'));
-  assert.match(visited[1].searchParams.get('room'), /^YS-[A-Z0-9]+$/);
+  assert.match(visited[1].searchParams.get('room'), /^\d{6}$/);
+  assert.equal(gameRoute(visited[1]).duelRole, 'host');
 });
 
-test('the compiled home menu offers solo and disables the multiplayer entry without starting a renderer or a socket', async () => {
+test('the compiled home menu opens the duel lobby without starting a renderer or a socket', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
   const art = html.match(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/);
@@ -192,23 +209,23 @@ test('the compiled home menu offers solo and disables the multiplayer entry with
   assert.doesNotMatch(guide, /<kbd>[LE]<\/kbd>|丢弃|放下/);
   assert.doesNotMatch(html, /id="discard-action"|aria-keyshortcuts="L"/);
   assert.doesNotMatch(modes, /<select|<details|sparring-count/);
-  assert.match(onlineButton, /\sdisabled[\s>]/);
-  for (const href of [local, server]) {
+  assert.doesNotMatch(onlineButton, /\sdisabled[\s>]/);
+  for (const href of [local, server, 'https://chunfield.github.io/ys-survivor/']) {
     const document = menuDocument(), errors = [];
     const get = document.getElementById;
     let contextCalls = 0, sockets = 0;
-    get('choose-online').disabled = true;
     get('game').getContext = () => { contextCalls++; throw Error('Unexpected renderer'); };
     class Socket { constructor() { sockets++; } }
     runInNewContext(script, { document, location: { href }, URL, WebSocket: Socket, console: { error: e => errors.push(e), warn() {} } });
     get('choose-online').dispatchEvent(new Event('click'));
-    assert.equal(get('room-lobby').open, false);
+    assert.equal(get('room-lobby').open, true);
+    get('lobby-back').dispatchEvent(new Event('click'));
     get('choose-solo').dispatchEvent(new Event('click'));
     assert.equal(get('solo-menu').open, true);
     assert.ok(get('choose-practice').focused);
     assert.equal(get('choose-campaign').href, campaignURL(href).href);
     assert.equal(get('choose-practice').href, soloURL(href, 1, 'dock').href);
-    assert.equal(get('local-host-help').hidden, href === server);
+    assert.equal(get('local-host-help').hidden, href !== local);
     assert.deepEqual([contextCalls, sockets, errors.length], [0, 0, 0]);
   }
 });
@@ -227,6 +244,7 @@ test('the weapon guide shows six weapons, the flexible melee model and the actua
   const choices = get('guide-choices').children;
   assert.deepEqual(choices.map(b => b.textContent), ['树枝', '石头', '铲子', '十字弩', '魔法书', '八级甲']);
   assert.equal(get('guide-action').textContent, '上挑'); assert.equal(get('guide-effect').hidden, true);
+  assert.match(get('guide-description').textContent, /按住 J 蓄力.*松手.*1\.2 秒.*1\.6 倍.*2 倍/);
   click(choices[3]); assert.equal(choices[3].attributes.get('aria-pressed'), 'true');
   assert.equal(get('guide-effect').hidden, false);
   assert.match(get('guide-effect').textContent, /25%.*6 支/);

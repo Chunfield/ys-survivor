@@ -110,9 +110,9 @@
             <span class="mode-text"><strong>单人模式</strong><small>练习模式 · 五关战役</small></span>
             <span class="mode-arrow" aria-hidden="true"></span>
           </button>
-          <button class="mode-choice mode-online" type="button" id="choose-online" aria-haspopup="dialog" aria-controls="room-lobby" disabled>
-            <span class="mode-symbol group-symbol" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="mode-text"><strong>联机对战</strong><small class="online-description">2–6 人同场，自由对战</small><small class="online-unavailable">暂未开放</small></span>
+          <button class="mode-choice mode-online" type="button" id="choose-online" aria-haspopup="dialog" aria-controls="room-lobby">
+            <span class="mode-symbol group-symbol" aria-hidden="true"><i></i><i></i></span>
+            <span class="mode-text"><strong>双人联机</strong><small>创建房间，邀请朋友对战</small></span>
             <span class="mode-arrow" aria-hidden="true"></span>
           </button>
         </nav>
@@ -167,6 +167,9 @@
             <fieldset class="outfit-presets"><legend>套装</legend><div id="outfit-presets"></div></fieldset>
             <div id="outfit-tabs" role="tablist" aria-label="饰品分类"></div>
             <div id="outfit-slots"></div>
+            <section class="wardrobe-stats" aria-labelledby="ys-stats-title">
+              <h3 id="ys-stats-title">YS 基础属性</h3><dl id="ys-stats"></dl>
+            </section>
           </div>
         </div>
         <footer class="wardrobe-footer">
@@ -175,14 +178,14 @@
         </footer>
       </dialog>
       <dialog id="room-lobby" aria-labelledby="lobby-title">
-        <div class="lobby-heading"><h2 id="lobby-title">联机对战</h2><button type="button" id="lobby-back" aria-label="返回主菜单">×</button></div>
-        <p>和朋友输入相同的房间号即可同场，最多 6 人。</p>
+        <div class="lobby-heading"><h2 id="lobby-title">双人联机</h2><button type="button" id="lobby-back" aria-label="返回主菜单">×</button></div>
+        <p>创建房间，把六位房间号发给朋友。两人到齐即开打，房主离开则结束对战。</p>
         <form id="join-form" novalidate>
           <label for="join-code">房间号</label>
-          <input id="join-code" name="room" type="text" value="DOCK" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="code-issue">
-          <span id="code-issue" role="alert" hidden>请输入 1–24 个英文字母、数字、短横线或下划线。</span>
-          <p id="local-host-help" hidden>在游戏项目目录运行 <code>npm run multiplayer</code> 即可开启本机联机服务。</p>
-          <div class="lobby-actions"><button type="button" id="create-room">新建房间</button><button type="submit" id="join-room">进入房间</button></div>
+          <input id="join-code" name="room" type="text" placeholder="六位数字" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" spellcheck="false" aria-describedby="code-issue">
+          <span id="code-issue" role="alert" hidden>请输入朋友分享的六位数字房间号。</span>
+          <p id="local-host-help" hidden>从本地文件进入联机时，会打开游戏的在线页面。</p>
+          <div class="lobby-actions"><button type="button" id="create-room">创建房间</button><button type="submit" id="join-room">加入房间</button></div>
         </form>
       </dialog>
     </section>
@@ -245,7 +248,7 @@
           <span class="interact-key" aria-hidden="true"><kbd>E</kbd></span>
           <span class="interact-copy"><span class="label">拾取</span><small class="hold-hint" hidden></small></span>
         </button>
-        <div id="fuel-readout" title="落地后松开飞行键补充燃料" hidden>
+        <div id="fuel-readout" title="喷射消耗燃料，剩余油量随背包保留" hidden>
           <label for="jet-fuel">喷气燃料</label><progress id="jet-fuel" max="100" value="100"></progress><span id="fuel-value">100%</span>
         </div>
         <div class="maneuvers">
@@ -269,7 +272,7 @@
     <dialog id="invite-dialog" aria-labelledby="invite-title">
       <h2 id="invite-title">邀请玩家</h2><p id="invite-info"></p>
       <label for="room-url">房间链接</label><input id="room-url" type="text" readonly>
-      <div><button type="button" id="invite-close">关闭</button><button type="button" id="copy-room">复制链接</button></div>
+      <div><button type="button" id="invite-close">关闭</button><button type="button" id="copy-room-code" hidden>复制房间号</button><button type="button" id="copy-room">复制链接</button></div>
     </dialog>
     <p role="status" id="status" hidden>正在进入对局…</p>
     <noscript>请启用 JavaScript 进入游戏。</noscript>

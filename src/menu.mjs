@@ -3,11 +3,17 @@ import { sparringCount } from './world.mjs';
 import { campaignStage } from './campaign.mjs';
 
 const LOCAL_SERVER = 'http://127.0.0.1:4173/';
+const PAGES = 'https://chunfield.github.io/ys-survivor/';
 const isHttp = url => url.protocol === 'http:' || url.protocol === 'https:';
 
-export function gameRoute(href) {
+export function gameRoute(href, pageState) {
   const url = new URL(href);
   const room = isHttp(url) ? roomCode(url.searchParams.get('room')) : null;
+  if (url.searchParams.get('mode') === 'duel') {
+    if (!room || !isDuelCode(room)) return { mode: 'menu', room: null };
+    const host = url.hash === '#host' || pageState?.duelHost === room;
+    return { mode: 'online', room, duelRole: host ? 'host' : 'guest' };
+  }
   if (room) return { mode: 'online', room };
   if (url.searchParams.get('mode') === 'solo') {
     const area = url.searchParams.get('area');
@@ -55,6 +61,28 @@ export function roomURL(href, code) {
 
 export function newRoomCode() {
   return 'YS-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase();
+}
+
+function isDuelCode(value) {
+  return typeof value === 'string' && /^[0-9]{6}$/.test(value);
+}
+
+export function duelURL(href, code, role = 'guest') {
+  if (!isDuelCode(code)) throw new TypeError('请输入六位数字房间号');
+  const url = roomURL(isHttp(new URL(href)) ? href : PAGES, code);
+  url.searchParams.set('mode', 'duel');
+  if (role === 'host') url.hash = 'host';
+  return url;
+}
+
+export function duelInviteURL(href, code) {
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(href).hostname);
+  return duelURL(local ? PAGES : href, code);
+}
+
+export function newDuelURL(href) {
+  const number = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
+  return duelURL(href, String(number).padStart(6, '0'), 'host');
 }
 
 export function setupPlayMenu(solo, onOpen) {
@@ -126,18 +154,18 @@ export function setupMenu(href, navigate = url => location.assign(url.href)) {
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    const room = roomCode(code.value.trim());
-    if (!room) {
+    const room = code.value.trim();
+    if (!isDuelCode(room)) {
       issue.hidden = false;
       code.setAttribute('aria-invalid', 'true');
       code.focus();
       return;
     }
     lobby.close();
-    navigate(roomURL(href, room));
+    navigate(duelURL(href, room));
   });
   byId('create-room').addEventListener('click', () => {
     lobby.close();
-    navigate(roomURL(href, newRoomCode()));
+    navigate(newDuelURL(href));
   });
 }

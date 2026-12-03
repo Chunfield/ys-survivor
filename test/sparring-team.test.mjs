@@ -7,7 +7,7 @@ import { CAMPAIGN } from '../src/campaign.mjs';
 import { makeRingSession } from '../src/ring-session.mjs';
 import { makePracticeSession } from '../src/practice-session.mjs';
 import { HEAVY_COOLDOWN, HEAVY_MISS_RECOVERY, STEP } from '../src/ring-physics.mjs';
-import { GROUND, RING_DECK, RING_X, RING_Z, TARGET, seededRandom } from '../src/world.mjs';
+import { GROUND, PRACTICE_SURFACES, RING_DECK, RING_X, RING_Z, TARGET, seededRandom, topAt } from '../src/world.mjs';
 
 const idle = { x: 0, z: 0, commands: [] };
 function steer(from, to) {
@@ -143,6 +143,39 @@ test('a companion evades a visible wind-up and acts during the opponent’s miss
   assert.ok(counter.commands.includes('heavy') || counter.commands.includes('tap'));
 });
 
+test('campaign enemies leave longer openings at every level while their numbers and pressure build', () => {
+  const bout = new RingBout(seededRandom(940));
+  function countAttacks() {
+    move(bout.you, RING_X, RING_DECK.y, RING_Z);
+    move(bout.bot, RING_X, RING_DECK.y, RING_Z + 1.44);
+    let swings = 0;
+    // Keep the target in fist range for a minute to isolate the AI's decision cadence.
+    for (let i = 0; i < 60 / STEP; i++) {
+      const intent = bout.brain.think(bout.bot, bout.you, STEP, null, [], []);
+      if (intent.commands.includes('tap')) swings++;
+    }
+    return swings;
+  }
+  const original = countAttacks();
+  let previous = 0;
+  for (const stage of CAMPAIGN) {
+    bout.reset(stage);
+    assert.equal(bout.bots.length, stage.number);
+    assert.equal(bout.you.attackPower, 1);
+    assert.equal(bout.you.speedScale, 1);
+    assert.ok(bout.bots.every(bot => bot.attackPower === stage.enemy.power && bot.attackPower < 1 &&
+      bot.speedScale === stage.enemy.moveSpeed && bot.speedScale < 1));
+    const attacks = countAttacks();
+    assert.ok(previous < attacks && attacks < original);
+    previous = attacks;
+    bout.you.heavyRecovery = 0.5;
+    bout.brain.wait = 0.4;
+    assert.deepEqual(bout.brain.think(bout.bot, bout.you, STEP).commands, []);
+    bout.brain.wait = 0.1;
+    assert.ok(bout.brain.think(bout.bot, bout.you, STEP).commands.includes('tap'));
+  }
+});
+
 test('a mounted YS can ram a later opponent after the first has been eliminated', () => {
   const b = fight(3), { chair, you } = b, target = b.bots[2];
   const spot = { ...b.bot.player };
@@ -244,9 +277,21 @@ test('the campaign vehicle button, minimap, fuel gauge and worn jetpack follow t
   tick({ ...idle, commands: ['ride'] });
   assert.ok(bag.visible && pack.parent === scene && get('fuel-readout').hidden);
   assert.equal(session.items.filter(item => item.kind === 'jetpack').length, 1);
+  const marker = scene.getObjectByName('Wheelchair pickup'), parked = bout.chair.body.position;
+  assert.ok(marker.visible);
+  const farColor = marker.material.color.getHex();
+  move(bout.you, parked.x - 1, RING_DECK.y, parked.z);
+  for (let i = 0; i < 25; i++) tick();
+  assert.ok(!use.hidden && !use.disabled);
+  assert.equal(use.querySelector('.label').textContent, '坐上轮椅');
+  assert.ok(marker.visible && marker.material.color.getHex() !== farColor);
+  tick({ ...idle, commands: ['ride'] });
+  assert.ok(!marker.visible && bout.you.seated);
+  tick({ ...idle, commands: ['ride'] });
+  assert.ok(marker.visible && !bout.you.seated);
 });
 
-test('E at the practice dummy opens a paused, repeatable roster editor and otherwise still picks up weapons', t => {
+function practiceFixture(t) {
   const { get, hud } = hudFixture(t), scene = new THREE.Scene();
   function createActor() {
     const root = new THREE.Group(), body = new THREE.Group(), grip = new THREE.Group(), leftPalm = new THREE.Group();
@@ -257,6 +302,55 @@ test('E at the practice dummy opens a paused, repeatable roster editor and other
   camera.position.set(0, 8, 10); camera.lookAt(0, 0, 0);
   const session = makePracticeSession({ scene, actor: createActor(), createActor, hud, botCount: 5, resetInput() {}, resetTime() {} });
   const draw = () => session.update(0, camera, 800, 600);
+  return { scene, session, get, draw };
+}
+
+test('the practice wheelchair is visible at spawn, marks the minimap and shares the vehicle button with the pack', t => {
+  const { scene, session, get, draw } = practiceFixture(t);
+  const { chair, jetpack, player } = session, use = get('vehicle-action');
+  const ride = () => { session.step({ ...idle, commands: ['ride'] }, 1 / 60); draw(); };
+  const mapped = kind => session.items.some(item => item.kind === kind);
+  draw();
+  const model = scene.getObjectByName('Wheelchair');
+  assert.ok(model.visible && model.position.distanceTo(chair.body.position) < 0.001);
+  const marker = model.getObjectByName('Wheelchair pickup'), farColor = marker.material.color.getHex();
+  assert.ok(marker.visible && marker.geometry.type === 'RingGeometry');
+  assert.ok(mapped('chair') && mapped('jetpack'));
+  assert.ok(Math.hypot(chair.home.x - player.x, chair.home.z - player.z) < 3);
+  Object.assign(player, { x: chair.home.x - 1.1, y: GROUND, z: chair.home.z });
+  draw();
+  assert.ok(!use.hidden && !use.disabled);
+  assert.equal(use.querySelector('.label').textContent, '坐上轮椅');
+  assert.notEqual(marker.material.color.getHex(), farColor);
+  ride();
+  assert.equal(chair.rider, player); assert.equal(mapped('chair'), false);
+  assert.equal(marker.visible, false);
+  assert.equal(use.querySelector('.label').textContent, '下车');
+  assert.equal(get('dash-action').querySelector('.label').textContent, '长按冲撞');
+  assert.ok(get('jump-action').disabled && !jetpack.equipped);
+  ride();
+  assert.ok(mapped('chair') && !get('jump-action').disabled && !player.seated);
+  assert.ok(marker.visible);
+  Object.assign(player, jetpack.home);
+  ride();
+  assert.ok(jetpack.equipped && !mapped('jetpack') && mapped('chair') && !get('fuel-readout').hidden);
+  Object.assign(player, { x: chair.home.x - 1.1, y: GROUND, z: chair.home.z });
+  ride();
+  assert.ok(!jetpack.equipped && !chair.rider, 'a worn pack is removed before changing vehicles');
+  const ramp = PRACTICE_SURFACES.find(s => s.kind === 'ramp');
+  const x = (ramp.x0 + ramp.x1) / 2, z = (ramp.z0 + ramp.z1) / 2, y = topAt(ramp, x, z);
+  chair.body.position.set(x, y + 0.40, z);
+  chair.body.quaternion.setFromEuler(0, 1.2, 0);
+  draw();
+  const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(marker.getWorldQuaternion(new THREE.Quaternion()));
+  assert.ok(normal.distanceTo(new THREE.Vector3(-ramp.slopeX, 1, -ramp.slopeZ).normalize()) < 1e-6);
+  assert.ok(marker.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(x, y + 0.02, z)) < 1e-6);
+  chair.grounded = false; draw();
+  assert.equal(marker.visible, false);
+});
+
+test('E at the practice dummy opens a paused, repeatable roster editor and otherwise still picks up weapons', t => {
+  const { scene, session, get, draw } = practiceFixture(t);
   const interact = () => session.step({ ...idle, commands: ['pickup'] }, 0);
   const plus = get('sparring-plus'), minus = get('sparring-minus'), apply = get('sparring-apply');
   const stop = get('sparring-stop'), pickup = get('pickup'), number = get('sparring-number');
@@ -339,6 +433,29 @@ test('the five-opponent play session creates separate dolls, labels and map mark
   assert.ok(get('bout-result').hidden && session.blocked);
   assert.equal(session.peers.length, 5);
   assert.equal(hud.children.length, 4);
+});
+
+test('the campaign chant readout counts real seconds even when the drink wears off mid-cast', t => {
+  let bout;
+  const advance = RingBout.prototype.advance;
+  t.mock.method(RingBout.prototype, 'advance', function (...args) {
+    bout = this;
+    return advance.apply(this, args);
+  });
+  const { get, session, camera } = sessionFixture(t, { stage: CAMPAIGN[3] });
+  session.step(idle, STEP);
+  for (const bot of bout.bots) bot.brain.think = () => idle;
+  while (bout.phase === 'ready') session.step(idle, STEP);
+  bout.you.inventory.take('spellbook');
+  const held = { ...idle, attackHeld: true }, label = get('attack').querySelector('.label');
+  for (const [boostLeft, total] of [[0, '2'], [15, '1.6'], [0.4, '1.9']]) {
+    bout.you.boostLeft = boostLeft;
+    session.step({ ...held, commands: ['attack'] }, STEP);
+    for (let i = 1; i < 45; i++) session.step(held, STEP);
+    session.update(STEP, camera, 900, 600);
+    assert.equal(label.textContent, '吟唱 0.5 / ' + total + ' 秒');
+    session.step({ ...idle, commands: ['attackUp'] }, STEP);
+  }
 });
 
 test('the campaign belt exchanges a full selected slot and keeps holstered weapons until one is selected', t => {

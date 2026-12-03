@@ -1,4 +1,5 @@
 import { LOOK_SLOTS, OUTFITS, lookName, readLook, saveLook } from './appearance.mjs';
+import { YS_STATS, STAT_LABELS } from './character-stats.mjs';
 
 export function setupWardrobe(createPreview) {
   const byId = id => document.getElementById(id);
@@ -49,6 +50,12 @@ export function setupWardrobe(createPreview) {
     slots[next].tab.focus();
   }
   function buildChoices() {
+    const stats = byId('ys-stats');
+    for (const [key, value] of Object.entries(YS_STATS)) {
+      const stat = document.createElement('div'), name = document.createElement('dt'), points = document.createElement('dd');
+      name.textContent = STAT_LABELS[key]; points.textContent = String(value);
+      stat.append(name, points); stats.append(stat);
+    }
     for (const outfit of OUTFITS) {
       const choice = button(outfit.name, () => choose(outfit.code));
       const colors = document.createElement('span');

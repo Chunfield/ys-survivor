@@ -107,7 +107,8 @@ export function makeMatchView(scene, actor, createActor, resident, hud) {
       const x = pos.x, z = pos.z;
       pos.x += (p.x - x) * blend; pos.y += (p.y - pos.y) * blend; pos.z += (p.z - z) * blend;
       const body = { ...p, x: pos.x, y: pos.y, z: pos.z };
-      const pose = p.attack && { ...p.attack, progress: Math.min(1, p.attack.progress + flightTime / ATTACKS[p.attack.kind].duration) };
+      const pose = p.attack && (p.attack.charging ? p.attack :
+        { ...p.attack, progress: Math.min(1, p.attack.progress + flightTime / ATTACKS[p.attack.kind].duration) });
       v.doll.tick(body, pos.y, p.heading, Math.hypot(pos.x - x, pos.z - z), dt, p.weapon, pose);
       v.bendWeapon(p.hp && p.weapon === 'bajijia' ? v.held.bajijia : null, dt);
       if (id === own) Object.assign(local, body);

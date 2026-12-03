@@ -215,6 +215,11 @@
   background: linear-gradient(90deg, #a24424 var(--chant), #4b302c var(--chant));
   color: #fff4d8;
 }
+#attack.charging-shovel {
+  border-color: #f2cb87;
+  background: linear-gradient(90deg, #806331 var(--shovel-charge), #2d4945 var(--shovel-charge));
+  color: #fff4d8;
+}
 #attack,
 #jump-action,
 #dash-action {

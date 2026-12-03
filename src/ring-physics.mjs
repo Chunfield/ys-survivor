@@ -1,15 +1,17 @@
-import { Body, Box, ConeTwistConstraint, Quaternion, Sphere, Vec3, World } from 'cannon-es';
-import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floorAt } from './world.mjs';
-import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, TAP_SECONDS } from './energy.mjs';
+import { Body, Box, ConeTwistConstraint, ConvexPolyhedron, Quaternion, Sphere, Vec3, World } from 'cannon-es';
+import { BOUT_SURFACES, RING_DECK, RING_X, RING_Z, RING_PAD, SPARRING_PADS, floorAt, topAt } from './world.mjs';
+import { SIP_SECONDS, BOOST_SECONDS, BOOST_SPEED, BOOST_FORCE, BOOST_ATTACK_RATE, BOOST_HIT_TAKEN, TAP_SECONDS } from './energy.mjs';
 import { JET_AIR_SPEED } from './jetpack.mjs';
 import { SLOT_COMMANDS, WeaponInventory, isWeapon } from './inventory.mjs';
-import { ATTACKS, BOLT_IMPACT_GAIN, FIREBALL, bajijiaSwing } from './match-rules.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, CHANT_MOVE_SCALE, CHANT_SECONDS, FIREBALL, advanceAttack, bajijiaSwing, shovelCharge, usesAttackHold } from './match-rules.mjs';
+import { YS_MODIFIERS } from './character-stats.mjs';
 import { BajijiaFlex } from './bajijia.mjs';
 
 export const STEP = 1 / 90;
 // Measured with the articulated fighter pushing against the 1.68 m cargo wall.
 const JUMP_SPEED = 9.7, JUMP_FORWARD_SPEED = 2.8;
 const GROUND_GRACE = 0.08, JUMP_BUFFER = 0.12;
+const RUN_SPEED = 4.65;
 export const FLOOR_GROUP = 1,
   PLAYER_GROUP = 2,
   BOT_GROUP = 4,
@@ -72,28 +74,34 @@ const smooth = (a, b, t) => {
   return n * n * (3 - 2 * n);
 };
 
-export function makeRingWorld() {
+export function makeRingWorld(surfaces = BOUT_SURFACES) {
   const world = new World({ gravity: new Vec3(0, -18, 0) });
   world.solver.iterations = 16;
   // Cannon caps each friction equation in impulse units at this fixed step.
   world.frictionGravity = world.gravity.scale(STEP);
   world.defaultContactMaterial.friction = 0.52;
   world.defaultContactMaterial.restitution = 0.035;
-  const halfX = (RING_DECK.x1 - RING_DECK.x0) / 2,
-    halfZ = (RING_DECK.z1 - RING_DECK.z0) / 2;
-  const halfY = (RING_DECK.y - RING_DECK.base) / 2;
+  const main = surfaces[0];
   const deck = new Body({
     mass: 0,
-    shape: new Box(new Vec3(halfX, halfY, halfZ)),
-    position: new Vec3(RING_X, RING_DECK.y - halfY, RING_Z),
+    position: new Vec3((main.x0 + main.x1) / 2, (main.y + main.base) / 2, (main.z0 + main.z1) / 2),
     collisionFilterGroup: FLOOR_GROUP,
   });
-  for (const tier of BOUT_SURFACES.slice(1)) {
-    const center = new Vec3((tier.x0 + tier.x1) / 2, (tier.y + tier.base) / 2, (tier.z0 + tier.z1) / 2);
-    deck.addShape(
-      new Box(new Vec3((tier.x1 - tier.x0) / 2, (tier.y - tier.base) / 2, (tier.z1 - tier.z0) / 2)),
-      center.vsub(deck.position),
-    );
+  for (const s of surfaces) {
+    const x = (s.x0 + s.x1) / 2, z = (s.z0 + s.z1) / 2;
+    const center = new Vec3(x, (topAt(s, x, z) + s.base) / 2, z);
+    let shape;
+    if (s.slopeX || s.slopeZ) {
+      // A solid wedge aligns the wheels with the visible bridge/ramp, including its low lip.
+      const corners = [[s.x0,s.z0], [s.x1,s.z0], [s.x1,s.z1], [s.x0,s.z1]];
+      const bottom = Math.min(s.base, ...corners.map(([x,z]) => topAt(s,x,z) - 0.015));
+      const vertices = [false, true].flatMap(top => corners.map(([x,z]) =>
+        new Vec3(x - center.x, (top ? topAt(s,x,z) : bottom) - center.y, z - center.z)));
+      shape = new ConvexPolyhedron({ vertices, faces: [[0,1,2,3], [4,7,6,5], [0,4,5,1], [1,5,6,2], [2,6,7,3], [3,7,4,0]] });
+    } else {
+      shape = new Box(new Vec3((s.x1 - s.x0) / 2, (s.y - s.base) / 2, (s.z1 - s.z0) / 2));
+    }
+    deck.addShape(shape, center.vsub(deck.position));
   }
   world.addBody(deck);
   return { world, deck };
@@ -113,8 +121,10 @@ function poseMuscle(body, target, stiffness, damping) {
 }
 
 export class Puppet {
-  constructor(world, side, slot = 0, capacity = 1) {
+  constructor(world, side, slot = 0, capacity = 1, { moveSpeed = 1, power = 1 } = {}) {
     const pad = side < 0 ? { x: -RING_PAD.x, z: -RING_PAD.z } : SPARRING_PADS[slot];
+    this.baseSpeed = moveSpeed * YS_MODIFIERS.moveSpeed;
+    this.basePower = power * YS_MODIFIERS.power;
     this.group = side < 0 ? PLAYER_GROUP : BOT_GROUP << slot;
     this.heading = Math.atan2(-pad.x, -pad.z);
     this.parts = {};
@@ -203,7 +213,8 @@ export class Puppet {
     const kind = attack?.kind ?? this.weapon, shovel = kind === 'shovel';
     const sweep = kind === 'bajijia' ? bajijiaSwing(t) :
       attack?.kind === 'branch' ? -0.92 * smooth(0, 0.29, t) + 2.0 * smooth(0.29, 0.76, t) : -0.22;
-    const rise = shovel ? 0.24 - 0.60 * smooth(0, 0.36, t) + 1.06 * smooth(0.37, 0.68, t) : 0.18;
+    const draw = shovelCharge(attack?.heldSeconds) * (1 - smooth(0.30, 0.55, t));
+    const rise = shovel ? 0.24 - 0.60 * smooth(0, 0.36, t) - 0.14 * draw + 1.06 * smooth(0.37, 0.68, t) : 0.18;
     this.core.quaternion.vmult(offset.set(Math.sin(sweep), rise, Math.cos(sweep)), this.shaft);
     this.shaft.normalize();
     if (kind === 'bajijia') {
@@ -219,10 +230,21 @@ export class Puppet {
   }
 
   get attackPower() {
-    return this.boostLeft > 0 ? BOOST_FORCE : 1;
+    return this.basePower * (this.boostLeft > 0 ? BOOST_FORCE : 1);
   }
   get speedScale() {
-    return this.boostLeft > 0 ? BOOST_SPEED : 1;
+    return this.baseSpeed * (this.boostLeft > 0 ? BOOST_SPEED : 1);
+  }
+  get hitTakenScale() {
+    return YS_MODIFIERS.hitTaken * (this.boostLeft > 0 ? BOOST_HIT_TAKEN : 1);
+  }
+  // Convert between the attack clock and real time, including boosts that expire mid-action.
+  attackTimeIn(seconds) {
+    return seconds + Math.min(seconds, this.boostLeft) * (BOOST_ATTACK_RATE - 1);
+  }
+  secondsForAttack(baseSeconds) {
+    const boostedSeconds = Math.min(this.boostLeft, baseSeconds / BOOST_ATTACK_RATE);
+    return baseSeconds - boostedSeconds * (BOOST_ATTACK_RATE - 1);
   }
   get weapon() { return this.inventory.weapon; }
   get hasBranch() { return this.inventory.slots.includes('branch'); }
@@ -231,6 +253,10 @@ export class Puppet {
     return !!this.attack || this.heavyRecovery > 0 || this.stagger > 0.08 || this.upright < 0.52;
   }
   get chanting() { return this.attack?.kind === 'spellbook' && !this.attack.released; }
+  get hasChantSupport() {
+    return this.grounded || (!this.seated && this.groundGrace > 0 &&
+      Math.abs(this.player.y - floorAt(this.player.x, this.player.z, BOUT_SURFACES)) < 0.13);
+  }
   get canHeavy() {
     if (this.out || this.locked || this.seated || this.heavyCooldown > 0 || this.dash > 0 ||
         this.jumpLock > 0 || Math.abs(this.core.velocity.y) >= 1.2) return false;
@@ -238,7 +264,7 @@ export class Puppet {
     return this.grounded || (this.groundGrace > 0 && Math.abs(p.y - floorAt(p.x, p.z, BOUT_SURFACES)) < 0.1);
   }
   finishAttack() {
-    if (this.attack?.kind === 'heavy' && !this.attack.hit) this.heavyRecovery = HEAVY_MISS_RECOVERY;
+    if (this.attack?.kind === 'heavy' && !this.attack.hit) this.heavyRecovery = this.secondsForAttack(HEAVY_MISS_RECOVERY);
     this.attack = null;
     this.attackHand = 'rightArm';
   }
@@ -261,6 +287,11 @@ export class Puppet {
     }
   }
   command(action, input) {
+    if (this.attack?.charging) {
+      if (action === 'attackUp') this.attack.charging = false;
+      else if (action === 'cancelHold') this.finishAttack();
+      return;
+    }
     if (this.chanting && (action === 'cancelHold' || action === 'attackUp')) {
       this.finishAttack();
       return;
@@ -276,7 +307,7 @@ export class Puppet {
       action = 'tap';
     }
     if (this.locked || this.out) return;
-    if (action === 'attack' && this.hasDrink && this.weapon !== 'spellbook') {
+    if (action === 'attack' && this.hasDrink && !usesAttackHold(this.weapon)) {
       this.drinking = true;
       this.attackHand = 'rightArm';
       return;
@@ -310,13 +341,13 @@ export class Puppet {
     } else if (action === 'attack' || action === 'heavy' || action === 'tap') {
       const kind = action === 'heavy' ? 'heavy' : this.weapon;
       if (kind === 'spellbook') {
-        if (!input.attackHeld || this.seated || !(this.grounded || this.groundGrace > 0)) return;
+        if (!input.attackHeld || !this.hasChantSupport) return;
         this.dash = this.jumpBuffer = 0;
         for (const body of Object.values(this.parts)) { body.velocity.x = 0; body.velocity.z = 0; }
       }
       if (kind === 'heavy') {
         if (!this.canHeavy) return;
-        this.heavyCooldown = HEAVY_COOLDOWN;
+        this.heavyCooldown = this.secondsForAttack(HEAVY_COOLDOWN);
         this.dash = this.jumpBuffer = 0;
       }
       this.stopDrinking();
@@ -333,12 +364,15 @@ export class Puppet {
         airborne: !this.grounded,
         power: this.attackPower,
       };
-      if (kind === 'spellbook') this.attack.anchor = { x: this.core.position.x, z: this.core.position.z };
+      if (kind === 'shovel' && action === 'attack')
+        Object.assign(this.attack, { charging: true, heldSeconds: 0 });
+      if (kind === 'spellbook') this.attack.chantSeconds = this.secondsForAttack(CHANT_SECONDS);
     }
   }
 
   drive(input, dt, jetpack) {
-    if (this.chanting && (!input.attackHeld || (!this.grounded && this.groundGrace <= 0))) this.finishAttack();
+    if (this.attack?.charging && !input.attackHeld) this.attack.charging = false;
+    if (this.chanting && (!input.attackHeld || !this.hasChantSupport)) this.finishAttack();
     this.disarmCooldown = Math.max(0, this.disarmCooldown - dt);
     this.heavyCooldown = Math.max(0, this.heavyCooldown - dt);
     this.heavyRecovery = Math.max(0, this.heavyRecovery - dt);
@@ -354,9 +388,11 @@ export class Puppet {
     }
     this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     this.dash = Math.max(0, this.dash - dt);
-    const moving = this.chanting ? 0 : Math.hypot(input.x, input.z);
+    const attack = this.attack;
+    const canSteer = !attack || attack.kind === 'crossbow' || attack.kind === 'spellbook';
+    const moving = Math.hypot(input.x, input.z);
     const braced = this.stagger <= 0.03;
-    if (!this.seated && (!this.attack || this.attack.kind === 'crossbow') && braced && (moving || input.facing !== undefined)) {
+    if (!this.seated && (canSteer || attack?.charging) && braced && (moving || input.facing !== undefined)) {
       const aim = input.facing ?? Math.atan2(input.x, input.z);
       this.heading += clamp(
         Math.atan2(Math.sin(aim - this.heading), Math.cos(aim - this.heading)),
@@ -364,8 +400,7 @@ export class Puppet {
         13 * dt,
       );
     }
-    const attack = this.attack;
-    const blocked = this.seated || this.chanting || this.heavyRecovery > 0 || attack?.kind === 'heavy' ||
+    const blocked = this.seated || this.chanting || attack?.charging || this.heavyRecovery > 0 || attack?.kind === 'heavy' ||
       this.stagger > 0.08 || this.upright < 0.52;
     const throttle = jetpack?.throttle(input.jumpHeld, this.grounded, dt, blocked) ?? 0;
     if (throttle > 0) {
@@ -374,28 +409,25 @@ export class Puppet {
       for (const body of Object.values(this.parts)) body.force.y += body.mass * lift;
       this.jumpBuffer = this.groundGrace = 0;
     }
-    if (attack) attack.age += dt;
-    const t = attack ? attack.age / STRIKES[attack.kind].time : 0;
+    const t = attack ? advanceAttack(attack, STRIKES[attack.kind].time, dt, this.attackTimeIn(dt)) : 0;
     const windEnd = attack?.kind === 'heavy' ? 0.42 : attack?.kind === 'shovel' ? 0.36 : 0.29;
     const swing = smooth(windEnd - 0.04, windEnd + 0.23, t) * (1 - smooth(0.75, 1, t));
     const wind = smooth(0, windEnd - 0.09, t) * (1 - smooth(windEnd - 0.04, windEnd + 0.16, t));
     const fatigue = clamp(1 - this.stagger * 2.4, 0.06, 1);
-    const speed = (throttle > 0 ? JET_AIR_SPEED : this.chanting ? 0 : this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 :
-      attack && attack.kind !== 'crossbow' ? 2.45 : 4.65) * this.speedScale;
+    const speed = (throttle > 0 ? JET_AIR_SPEED : this.chanting ? RUN_SPEED * CHANT_MOVE_SCALE : this.heavyRecovery > 0 ? 1.05 : this.dash > 0 ? 7.5 :
+      canSteer ? RUN_SPEED : 2.45) * this.speedScale;
     let ax = input.x / Math.max(1, moving),
       az = input.z / Math.max(1, moving);
     if (this.dash > 0) {
       ax = Math.sin(this.heading);
       az = Math.cos(this.heading);
     }
-    const grip = (braced ? 1 : 0.08) * (this.grounded ? 1 : 0.32 + 0.65 * throttle);
+    const steering = !this.grounded && moving ? YS_MODIFIERS.airSteering : 1;
+    const grip = (braced ? 1 : 0.08) * (this.grounded ? 1 : 0.32 + 0.65 * throttle) * steering;
     const v = this.core.velocity;
     driveForce.set(ax * speed - v.x, 0, az * speed - v.z);
-    if (this.chanting) {
-      driveForce.x += (attack.anchor.x - this.core.position.x) * 9;
-      driveForce.z += (attack.anchor.z - this.core.position.z) * 9;
-    }
-    const gain = Math.min(66, 230 / Math.max(0.01, driveForce.length())) * grip;
+    // At walking speed the motor still needs enough force to overcome deck friction.
+    const gain = Math.min(this.chanting ? 200 : 66, 230 / Math.max(0.01, driveForce.length())) * grip;
     driveForce.scale(gain, driveForce);
     if (!this.seated) this.core.applyForce(driveForce, offset.set(0, this.grounded ? -0.51 : 0, 0));
     if (!this.seated && attack && !attack.lunged && t >= windEnd && ATTACKS[attack.kind]?.release === undefined) {
@@ -514,7 +546,7 @@ export function strikeContact(attacker, defender) {
   return sweepParts(defender, attacker.lastHand, glove, 0.205);
 }
 
-export function impact(target, source, kind, contact, direction, airborne = false, power = source.attackPower) {
+export function impact(target, source, kind, contact, direction, airborne = false, power = source.attackPower, liftPower = power) {
   const profile = STRIKES[kind],
     dx = direction.x,
     dz = direction.z;
@@ -532,7 +564,10 @@ export function impact(target, source, kind, contact, direction, airborne = fals
       ? clamp(length / 8, 0.65, 1.4)
       : 1 + clamp((velocity.x * nx + velocity.z * nz) * 0.043, -0.12, 0.3);
   const magnitude = profile.push * rush * power * (airborne && !profile.projectile ? 1.14 : 1);
-  const kick = new Vec3(nx * magnitude, power * profile.lift * (target.grounded ? 1 : 0.57), nz * magnitude);
+  const kick = new Vec3(nx * magnitude, liftPower * profile.lift * (target.grounded ? 1 : 0.57), nz * magnitude);
+  if (!profile.projectile) source.core.applyImpulse(kick.scale(-0.12));
+  const taken = target.hitTakenScale;
+  kick.scale(taken, kick);
   // Splitting the impulse transfers momentum to the trunk and twists the struck joint.
   const fraction = contact.body === target.core ? 1 : 0.81;
   contact.point.vsub(target.core.position, offset);
@@ -542,8 +577,7 @@ export function impact(target, source, kind, contact, direction, airborne = fals
     contact.point.vsub(contact.body.position, offset);
     contact.body.applyImpulse(kick.scale(1 - fraction), offset);
   }
-  if (!profile.projectile) source.core.applyImpulse(kick.scale(-0.12));
-  target.stagger = Math.max(target.stagger, profile.stagger);
+  target.stagger = Math.max(target.stagger, profile.stagger * taken);
   target.dash = 0;
   target.attack = null;
   return kick.length();

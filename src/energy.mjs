@@ -4,6 +4,8 @@ export const SIP_SECONDS = 5;
 export const BOOST_SECONDS = 15;
 export const BOOST_SPEED = 1.35;
 export const BOOST_FORCE = 1.5;
+export const BOOST_ATTACK_RATE = 1.25;
+export const BOOST_HIT_TAKEN = 0.75;
 export const TAP_SECONDS = 0.24;
 
 export class DrinkDrops {

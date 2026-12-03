@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { CAPACITY, WIN_SCORE, roomCode } from '../src/match-rules.mjs';
 import { Match } from './match.mjs';
+import { startMatchClock } from '../src/match-clock.mjs';
 
 const entry = new URL('../index.html', import.meta.url);
-const STEP = 1 / 60;
 
 export async function startArenaServer({ host = '127.0.0.1', port = 4173, pagePath = entry } = {}) {
   await access(pagePath, constants.R_OK);
@@ -85,19 +85,11 @@ export async function startArenaServer({ host = '127.0.0.1', port = 4173, pagePa
     httpServer.once('error', reject);
     httpServer.listen(port, host, () => { httpServer.removeListener('error', reject); done(); });
   });
-  let last = performance.now(), carry = 0, ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    carry += Math.min((now - last) / 1000, 0.2);
-    last = now;
-    let publish = false;
-    while (carry >= STEP) {
-      for (const { game } of rooms.values()) game.step(STEP);
-      carry -= STEP;
-      if (++ticks % 3 === 0) publish = true;
-    }
-    if (publish) for (const room of rooms.values()) broadcast(room);
-  }, 12);
+  const stopClock = startMatchClock(dt => {
+    for (const { game } of rooms.values()) game.step(dt);
+  }, () => {
+    for (const room of rooms.values()) broadcast(room);
+  });
   const heartbeat = setInterval(() => {
     for (const ws of sockets.clients) {
       if (!ws.alive) { ws.terminate(); continue; }
@@ -107,7 +99,7 @@ export async function startArenaServer({ host = '127.0.0.1', port = 4173, pagePa
   return {
     port: httpServer.address().port,
     async close() {
-      clearInterval(timer); clearInterval(heartbeat);
+      stopClock(); clearInterval(heartbeat);
       for (const ws of sockets.clients) ws.terminate();
       await Promise.all([
         new Promise(r => sockets.close(r)),
@@ -129,7 +121,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         if (nic.family === 'IPv4' && !nic.internal) console.log('局域网主菜单  http://' + nic.address + ':' + server.port + '/');
       }
     }
-    console.log('同一房间支持 2–6 名玩家，按 Ctrl+C 停止服务。');
+    console.log('从主菜单创建双人房间，按 Ctrl+C 停止本机服务。');
     let stopping = false;
     const stop = () => { if (!stopping) { stopping = true; server.close().catch(console.error); } };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);

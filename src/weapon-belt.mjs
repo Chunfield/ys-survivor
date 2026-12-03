@@ -22,13 +22,17 @@ export function makePickupPrompt(button) {
   };
 }
 
-export function showAttackAction(button, label, action, charge) {
-  const charging = charge != null;
-  button.classList.toggle('chanting', charging);
-  if (charging) {
+export function showAttackAction(button, label, action, { chant: charge, duration = CHANT_SECONDS, shovel } = {}) {
+  button.classList.toggle('chanting', charge != null);
+  button.classList.toggle('charging-shovel', shovel != null);
+  if (shovel != null) {
+    const percent = Math.floor(100 * shovel);
+    button.style.setProperty('--shovel-charge', percent + '%');
+    action = shovel === 1 ? '蓄满 · 松手上挑' : '蓄力 ' + percent + '%';
+  } else if (charge != null) {
     button.style.setProperty('--chant', Math.floor(100 * charge) + '%');
-    const elapsed = Math.floor(charge * CHANT_SECONDS * 10) / 10;
-    action = '吟唱 ' + elapsed.toFixed(1) + ' / ' + CHANT_SECONDS + ' 秒';
+    const elapsed = Math.floor(charge * duration * 10 + 1e-8) / 10;
+    action = `吟唱 ${elapsed.toFixed(1)} / ${Number(duration.toFixed(1))} 秒`;
   }
   if (label.textContent !== action) label.textContent = action;
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { readUnlockedSlots } from './campaign.mjs';
 import { makeCombat } from './combat.mjs';
 import { makePracticePartners } from './practice.mjs';
-import { makeJetpackView } from './ring-props.mjs';
+import { makeChairView, makeJetpackView } from './ring-props.mjs';
 import { makeVehicleHud } from './vehicle-hud.mjs';
 import { WEAPONS } from './weapons.mjs';
 import { groundPickupLabel, makePickupPrompt, makeWeaponBelt, showAttackAction } from './weapon-belt.mjs';
@@ -26,7 +26,7 @@ function makeHud(hud, combat) {
     }
     updateBelt(weapons.inventory, busy);
     attack.classList.toggle('striking', busy);
-    showAttackAction(attack, attackLabel, WEAPONS[equipped].action, combat.charge);
+    showAttackAction(attack, attackLabel, WEAPONS[equipped].action, { chant: combat.charge, shovel: combat.shovelCharge });
   };
 }
 
@@ -48,9 +48,11 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
     return doll;
   });
   const combat = makeCombat(scene, actor, partners, readUnlockedSlots()), drawHud = makeHud(hud, combat);
-  const { jetpack, player } = combat;
+  const { jetpack, chair, player } = combat;
   const drawPack = makeJetpackView(scene, actor.body, 1.06, actor.outfit, calm);
+  const chairView = makeChairView(scene);
   const vehicleHud = makeVehicleHud(hud);
+  const jumpButton = byId('jump-action'), dashButton = byId('dash-action');
   const screen = new THREE.Vector3();
   const dummyLabel = byId('practice-label'), dialog = byId('sparring-dialog');
   const minus = byId('sparring-minus'), plus = byId('sparring-plus'), stop = byId('sparring-stop');
@@ -96,13 +98,16 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
       'px,' + Math.round((1 - screen.y) * height / 2) + 'px) translate(-50%,-100%)';
   }
   setCount(0);
-  hud.querySelector('.movement').textContent = '靠近假人点按 E 设置陪练 · F 穿脱喷气背包';
+  hud.querySelector('.movement').textContent = '面向假人按 E 设置陪练 · 靠近载具按 F 使用';
   byId('resident-label').hidden = true;
-  byId('map').setAttribute('aria-label', '练习场。箭头是 YS，彩色圆点是陪练，黄色圆点是武器，橙色双罐是喷气背包。');
+  byId('map').setAttribute('aria-label', '练习场。箭头是 YS，彩色圆点是陪练，黄色圆点是武器，青色车轮是轮椅，橙色双罐是喷气背包。');
   return {
-    player, jetpack,
+    player, jetpack, chair,
     get items() {
-      return jetpack.equipped ? combat.weapons.items : [...combat.weapons.items, { kind: 'jetpack', state: 'ground', marker: jetpack }];
+      const items = [...combat.weapons.items];
+      if (!chair.rider) items.push({ kind: 'chair', state: 'ground', marker: chair.body });
+      if (!jetpack.equipped) items.push({ kind: 'jetpack', state: 'ground', marker: jetpack });
+      return items;
     },
     get blocked() { return dialog.open; },
     get paused() { return dialog.open; },
@@ -137,8 +142,14 @@ export function makePracticeSession({ scene, actor, createActor, hud, resetInput
         placeLabel(tag, camera, width, height);
       }
       drawHud(combat.atDummy, partners.active.length);
-      const canUse = !combat.busy && jetpack.canToggle(player, player.grounded);
-      vehicleHud(jetpack, jetpack.equipped || canUse ? jetpack : null, canUse);
+      const vehicle = combat.vehicleInReach();
+      const canUse = !combat.busy && vehicle && (vehicle === jetpack ? jetpack.canToggle(player, player.grounded) :
+        !chair.rider || Boolean(chair.exitPoint(chair.targets)));
+      vehicleHud(jetpack, vehicle, canUse);
+      const holdingAttack = combat.charge !== null || combat.shovelCharge !== null;
+      jumpButton.disabled = Boolean(chair.rider) || holdingAttack;
+      dashButton.disabled = holdingAttack;
+      chairView.update(chair, 1, vehicle === chair && canUse);
       drawPack(jetpack, dt);
     },
   };

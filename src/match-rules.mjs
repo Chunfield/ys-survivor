@@ -1,3 +1,5 @@
+import { YS_MODIFIERS } from './character-stats.mjs';
+
 export const CAPACITY = 6;
 export const WIN_SCORE = 5;
 export const MAX_HP = 100;
@@ -5,7 +7,33 @@ export const SLOT_COLORS = ['#fcc879', '#89c2ff', '#e9a0cf', '#b0d58a', '#bfa8ff
 export const CROSSBOW_FIRE_RATE_SCALE = 0.9, BOLT_IMPACT_GAIN = 1.32;
 export const BOLT_SHOVE = 5.4 * BOLT_IMPACT_GAIN;
 export const FIREBALL = { radius: 0.24, speed: 10.5, lifetime: 1.45, burstTime: 0.46, shove: 20, lift: 5.2, impulse: 100 };
-export const CHANT_SECONDS = 2.5;
+export const CHANT_SECONDS = 2, CHANT_MOVE_SCALE = 0.2;
+export const SHOVEL_CHARGE = Object.freeze({ seconds: 1.2, tapSeconds: 0.15, readyPhase: 0.29, knockback: 1.6, lift: 2 });
+
+export function shovelCharge(heldSeconds = 0) {
+  const { seconds, tapSeconds } = SHOVEL_CHARGE;
+  if (heldSeconds + 1e-9 >= seconds) return 1;
+  return Math.max(0, (heldSeconds - tapSeconds) / (seconds - tapSeconds));
+}
+
+export function shovelImpact(heldSeconds) {
+  const charge = shovelCharge(heldSeconds);
+  return { knockback: 1 + (SHOVEL_CHARGE.knockback - 1) * charge, lift: 1 + (SHOVEL_CHARGE.lift - 1) * charge };
+}
+
+export function usesAttackHold(kind) {
+  return kind === 'spellbook' || kind === 'shovel';
+}
+
+export function advanceAttack(attack, duration, dt, animationDt = dt) {
+  const rate = attack.kind === 'spellbook' && attack.age < CHANT_SECONDS ? 1 : YS_MODIFIERS.attackRate;
+  attack.age += animationDt * rate;
+  if (attack.charging) {
+    attack.heldSeconds = Math.min(SHOVEL_CHARGE.seconds, (attack.heldSeconds ?? 0) + dt);
+    attack.age = Math.min(attack.age, duration * SHOVEL_CHARGE.readyPhase);
+  }
+  return Math.min(1, attack.age / duration);
+}
 const CAST_CYCLE = CHANT_SECONDS + 0.42;
 const CROSSBOW_CYCLE = 0.84 / CROSSBOW_FIRE_RATE_SCALE;
 export const ATTACKS = {
@@ -44,7 +72,7 @@ export const WEAPONS = {
   },
   shovel: {
     name: '铲子', action: '上挑', category: '近战',
-    description: '压低铲面再向前上挑。出手比树枝慢，铲头够得更远，能把对手挑向空中。',
+    description: `轻点 J 普通上挑，按住 J 蓄力，松手出招。蓄力越久，推得越远，挑得越高。${SHOVEL_CHARGE.seconds} 秒蓄满，水平击退达到普通上挑的 ${SHOVEL_CHARGE.knockback} 倍，向上击飞力达到 ${SHOVEL_CHARGE.lift} 倍。蓄满后可继续按住等待出手。`,
     center: 0.50, ground: 0.09, box: [0.18, 0.08, 0.68],
   },
   crossbow: {
@@ -54,7 +82,7 @@ export const WEAPONS = {
   },
   spellbook: {
     name: '魔法书', action: '长按吟唱', category: '魔法',
-    description: '站稳后按住 J 原地吟唱 2.5 秒，蓄满自动释放火球，把命中的对手向前上方轰飞。提前松手会取消吟唱。',
+    description: `按住 J 吟唱 ${CHANT_SECONDS} 秒，期间可以缓步移动、转身瞄准。蓄满后向前发射火球，将对手向前上方击飞。提前松手会取消吟唱。饮料强化能加快吟唱，坐在轮椅上吟唱会自动刹车。`,
     center: 0.12, ground: 0.085, box: [0.31, 0.09, 0.21],
   },
   bajijia: {

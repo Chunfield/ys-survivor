@@ -23,7 +23,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
   const holds = { attack: new Set(), dash: new Set(), pickup: new Set(), jump: new Set() };
   const keyActions = new Map();
   const tracksHold = action => action === 'pickup' || action === 'attack' ||
-    (vehicles && action === 'jump') || (ringControls && action === 'dash');
+    (vehicles && (action === 'jump' || action === 'dash'));
   let pickupButton, pickupStarted = null;
   function clearPickup() {
     if (pickupStarted === null) return;
@@ -131,7 +131,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
     pad.classList.remove('active');
   }
   function reset() {
-    const cancel = holds.attack.size > 0;
+    const cancel = holds.attack.size > 0 || queued.includes('cancelHold');
     held.clear();
     keyActions.clear();
     holds.attack.clear();
@@ -181,6 +181,7 @@ export function makeInput(pad, buttons, suspended = () => false, ringControls = 
       queued = [];
       holds.pickup.clear();
       holds.jump.clear();
+      holds.dash.clear();
       clearPickup();
       recenter();
     },

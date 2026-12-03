@@ -20,7 +20,7 @@ export const DOCK_SURFACES = [
   deck('crate', 7.55, 9.10, -3.20, -1.72, 1.24, GROUND + 0.48),
 ];
 export const PRACTICE_SURFACES = [
-  { ...DOCK_SURFACES[0], x0: -9.45, z0: -6.45 },
+  { ...DOCK_SURFACES[0], x0: -12.40, z0: -8.05 },
   ...DOCK_SURFACES.slice(1),
 ];
 export const RING_DECK = deck('arena', -34.35, -7.35, -9.2, 8.8, 0.19, WATER + 0.24);

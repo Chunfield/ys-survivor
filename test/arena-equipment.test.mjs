@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CargoNavigation } from '../src/cargo-navigation.mjs';
 import { CAMPAIGN, afterBattle } from '../src/campaign.mjs';
-import { BOOST_FORCE, BOOST_SECONDS, BOOST_SPEED, DrinkDrops, SIP_SECONDS } from '../src/energy.mjs';
+import { BOOST_ATTACK_RATE, BOOST_FORCE, BOOST_HIT_TAKEN, BOOST_SECONDS, BOOST_SPEED, DrinkDrops, SIP_SECONDS } from '../src/energy.mjs';
 import { makeInput } from '../src/input.mjs';
-import { JET_FUEL_SECONDS } from '../src/jetpack.mjs';
+import { JET_FUEL_CAPACITY } from '../src/jetpack.mjs';
+import { CHANT_SECONDS } from '../src/match-rules.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
-import { FLOOR_GROUP, STEP, STRIKES, impact } from '../src/ring-physics.mjs';
+import { FLOOR_GROUP, HEAVY_COOLDOWN, HEAVY_MISS_RECOVERY, STEP, STRIKES, impact } from '../src/ring-physics.mjs';
 import {
   BOUT_SURFACES,
   CARGO_ROUTES,
@@ -295,12 +296,16 @@ test('a tap attacks with the equipped weapon; only a continuous five-second hold
   assert.equal(you.boostLeft, BOOST_SECONDS);
   assert.equal(you.speedScale, BOOST_SPEED);
   assert.equal(you.attackPower, BOOST_FORCE);
+  assert.equal(you.attackTimeIn(1), BOOST_ATTACK_RATE);
+  assert.equal(you.hitTakenScale, BOOST_HIT_TAKEN);
   bout.advance({ ...still, commands: ['attackUp'] }, STEP);
   assert.equal(you.attack, null);
   ticks(bout, Math.ceil(BOOST_SECONDS / STEP));
   assert.equal(you.boostLeft, 0);
   assert.equal(you.speedScale, 1);
   assert.equal(you.attackPower, 1);
+  assert.equal(you.attackTimeIn(1), 1);
+  assert.equal(you.hitTakenScale, 1);
 });
 
 test('energy increases measured running speed and the physical impulse delivered to the target', () => {
@@ -319,6 +324,58 @@ test('energy increases measured running speed and the physical impulse delivered
   assert.ok(boosted.runSpeed > plain.runSpeed * 1.25);
   assert.ok(Math.abs(boosted.delta.z / plain.delta.z - BOOST_FORCE) < 0.01);
   assert.ok(Math.abs(boosted.delta.y / plain.delta.y - BOOST_FORCE) < 0.001);
+});
+
+test('energy speeds up swings, heavy recovery and projectile release for the remaining boost time', () => {
+  for (const [kind, boost] of [['fist', 15], ['heavy', 15], ['heavy', 0.5], ['crossbow', 15], ['spellbook', 15], ['spellbook', 0.5]]) {
+    const bout = startBout(), { you, bot } = bout;
+    moveTo(bot, RING_DECK.x0 + 1, RING_DECK.y, RING_Z);
+    you.boostLeft = boost;
+    if (kind !== 'fist' && kind !== 'heavy') you.inventory.take(kind);
+    const held = { ...still, attackHeld: true };
+    const seconds = base => base - Math.min(boost, base / BOOST_ATTACK_RATE) * (BOOST_ATTACK_RATE - 1);
+    let frames = 0, firedAt = 0;
+    do {
+      const commands = frames === 0 ? [kind === 'heavy' ? 'heavy' : 'attack'] : [];
+      bout.advance({ ...held, commands }, STEP);
+      frames++;
+      if (frames === 1) {
+        assert.equal(you.attack.kind, kind);
+        if (kind === 'heavy') assert.ok(Math.abs(you.heavyCooldown + STEP - seconds(HEAVY_COOLDOWN)) < 1e-8);
+      }
+      if (!firedAt && you.attack?.released) {
+        firedAt = frames * STEP;
+        assert.equal((bout.bolts[0] ?? bout.fireballs[0]).power, BOOST_FORCE);
+      }
+    } while (you.attack && frames < 320);
+    const strike = STRIKES[kind];
+    assert.ok(Math.abs(frames * STEP - seconds(strike.time)) <= STEP + 1e-8, kind);
+    if (kind === 'crossbow' || kind === 'spellbook')
+      assert.ok(Math.abs(firedAt - seconds(strike.from * strike.time)) <= STEP + 1e-8, kind);
+    if (kind === 'heavy')
+      assert.ok(Math.abs(you.heavyRecovery - HEAVY_MISS_RECOVERY / (you.boostLeft ? BOOST_ATTACK_RATE : 1)) < 1e-8);
+  }
+});
+
+test('energy absorbs melee and projectile knockback, lift and hitstun and helps retain the held weapon', () => {
+  function hit(kind, boosted) {
+    const bout = new RingBout(seededRandom(98)), { you, bot } = bout;
+    you.inventory.take('branch');
+    if (boosted) you.boostLeft = BOOST_SECONDS;
+    bout.random = () => 0.31;
+    bout.registerHit(bot, you, kind, { body: you.core, point: you.core.position.clone(), part: 'trunk' }, { x: 0, z: 8 });
+    return you;
+  }
+  for (const kind of ['heavy', 'stone', 'bolt', 'fireball', 'ram']) {
+    const plain = hit(kind, false), boosted = hit(kind, true);
+    for (const axis of ['y', 'z'])
+      assert.ok(Math.abs(boosted.core.velocity[axis] / plain.core.velocity[axis] - BOOST_HIT_TAKEN) < 1e-8, kind);
+    assert.equal(boosted.stagger, plain.stagger * BOOST_HIT_TAKEN);
+    if (kind === 'heavy') {
+      assert.equal(plain.weapon, 'fist');
+      assert.equal(boosted.weapon, 'branch');
+    }
+  }
 });
 
 test('F seats and releases the rider; holding sprint accelerates, releasing it brakes', () => {
@@ -347,6 +404,41 @@ test('F seats and releases the rider; holding sprint accelerates, releasing it b
   assert.ok(Object.values(you.parts).every((body) => (body.collisionFilterMask & FLOOR_GROUP) !== 0));
   assert.ok(Math.abs(you.player.y - floorAt(you.player.x, you.player.z, BOUT_SURFACES)) < 0.18);
   assert.ok(Math.hypot(you.player.x - chair.body.position.x, you.player.z - chair.body.position.z) > 0.9);
+});
+
+test('the campaign spellbook can be cast from a rolling chair, interrupted and cast again without dismounting', () => {
+  const bout = new RingBout(seededRandom(13), 1, CAMPAIGN[3]), { you, chair } = bout;
+  for (const bot of bout.bots) bot.brain.think = () => still;
+  while (bout.phase === 'ready') ticks(bout, 1);
+  const book = bout.groundWeapons.find(drop => drop.kind === 'spellbook');
+  moveTo(you, book.x, book.y, book.z);
+  bout.advance({ ...still, commands: ['pickup'] }, STEP);
+  assert.equal(you.weapon, 'spellbook');
+  const spot = chair.body.position;
+  moveTo(you, spot.x - 1, floorAt(spot.x - 1, spot.z, BOUT_SURFACES), spot.z);
+  ticks(bout, 15);
+  bout.advance({ ...still, commands: ['ride'] }, STEP);
+  assert.equal(chair.rider, you);
+  ticks(bout, 20, { ...still, x: Math.sin(chair.heading), z: Math.cos(chair.heading), dashHeld: true });
+  assert.ok(chair.speed > 1);
+  const held = { ...still, x: 1, dashHeld: true, attackHeld: true };
+  bout.advance({ ...held, commands: ['attack'] }, STEP);
+  assert.ok(you.chanting);
+  bout.advance({ ...still, commands: ['attackUp'] }, STEP);
+  assert.ok(!you.chanting && !bout.fireballs.length && you.seated);
+  const x = spot.x, z = spot.z, yaw = chair.heading;
+  bout.advance({ ...held, commands: ['attack'] }, STEP);
+  bout.advance({ ...held, commands: ['ride'] }, STEP);
+  ticks(bout, Math.round(CHANT_SECONDS / STEP) - 3, held);
+  assert.ok(you.chanting && you.seated && !chair.ramming && !bout.fireballs.length);
+  assert.ok(Math.hypot(spot.x - x, spot.z - z) < 0.05 && Math.cos(chair.heading - yaw) > 0.999);
+  ticks(bout, 1, held);
+  assert.equal(bout.fireballs.length, 1);
+  const [ball] = bout.fireballs;
+  assert.equal(ball.owner, you);
+  assert.ok(Math.cos(Math.atan2(ball.vx, ball.vz) - yaw) > 0.999 && !you.chanting && you.seated);
+  ticks(bout, 15, held);
+  assert.ok(chair.speed > 0.5 && you.weapon === 'spellbook');
 });
 
 test('a charged physical wheelchair contact imparts momentum and an off-deck rider loses the bout', () => {
@@ -425,6 +517,7 @@ for (const ringControls of [false, true]) test('keyboard and touch holds survive
   emit(win, 'keydown', { code: 'KeyJ' });
   input.read();
   emit(win, 'blur');
+  doc.hidden = true; emit(doc, 'visibilitychange'); doc.hidden = false;
   const reset = input.read();
   assert.deepEqual(reset.commands, ['cancelHold']);
   assert.ok(!reset.attackHeld && !reset.dashHeld && reset.x === 0 && reset.z === 0);
@@ -442,8 +535,11 @@ for (const ringControls of [false, true]) test('keyboard and touch holds survive
   emit(win, 'keydown', { code: 'Space' });
   assert.deepEqual(practice.read().commands, ['ride', 'jump']);
   assert.equal(practice.read().jumpHeld, true);
+  emit(win, 'keydown', { code: 'ShiftLeft' });
+  assert.equal(practice.read().dashHeld, true);
   practice.pause();
   assert.equal(practice.read().jumpHeld, false);
+  assert.equal(practice.read().dashHeld, false);
   emit(win, 'keyup', { code: 'Space' });
   emit(jump, 'pointerdown', { pointerId: 20, button: 0 });
   assert.equal(practice.read().jumpHeld, true);
@@ -468,12 +564,14 @@ test('the jetpack flies across the real water gap, lands on the pontoon and shar
     if (you.player.x > RING_DECK.x1 && you.player.x < JUMP_ISLAND.x0 && jetpack.thrusting) crossed = true;
   }
   ticks(bout, 55, { ...still, jumpHeld: true });
-  assert.ok(crossed && jetpack.fuel < JET_FUEL_SECONDS && you.player.y > JUMP_ISLAND.y + 3);
+  assert.ok(crossed && jetpack.fuel < JET_FUEL_CAPACITY && you.player.y > JUMP_ISLAND.y + 3);
   assert.ok(you.player.y < jetpack.ceiling + 0.2);
   bout.advance({ ...still, commands: ['ride'] }, STEP);
   assert.equal(jetpack.equipped, true, 'can only take it off after landing');
   assert.equal(jetpack.thrusting, false);
+  const landedFuel = jetpack.fuel;
   ticks(bout, 120);
+  assert.equal(jetpack.fuel, landedFuel);
   assert.ok(you.grounded && Math.abs(you.player.y - JUMP_ISLAND.y) < 0.08);
   assert.equal(bout.phase, 'fight');
   const parked = chair.body.position;
@@ -486,7 +584,7 @@ test('the jetpack flies across the real water gap, lands on the pontoon and shar
   bout.advance({ ...still, commands: ['ride', 'jump'], jumpHeld: true }, STEP);
   assert.ok(you.seated && !jetpack.thrusting);
   bout.reset();
-  assert.ok(!bout.jetpack.equipped && bout.jetpack.fuel === JET_FUEL_SECONDS);
+  assert.ok(!bout.jetpack.equipped && bout.jetpack.fuel === JET_FUEL_CAPACITY);
 });
 
 test('holding an empty jetpack over open water still loses the bout', () => {
@@ -496,7 +594,7 @@ test('holding an empty jetpack over open water still loses the bout', () => {
   bout.advance({ ...still, commands: ['ride'] }, STEP);
   assert.ok(jetpack.equipped);
   bout.advance({ ...still, commands: ['jump'], jumpHeld: true }, STEP);
-  ticks(bout, 260, { ...still, jumpHeld: true });
+  ticks(bout, 630, { ...still, jumpHeld: true });
   moveTo(you, RING_DECK.x0 - 3, you.player.y, RING_Z);
   ticks(bout, 280, { ...still, jumpHeld: true });
   assert.equal(jetpack.fuel, 0);

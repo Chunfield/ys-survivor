@@ -306,11 +306,11 @@ export function makeRingView(scene, actor, calm, botCount = 1, hasChair = true) 
     get shakeZ() {
       return calm ? 0 : Math.sin(clock * 63) * shake * 0.055;
     },
-    sync(bout, dt) {
+    sync(bout, dt, highlightChair = false) {
       const blend = clamp(bout.carry / STEP, 0, 1);
       you.sync(bout.you, blend, clock);
       bout.bots.forEach((bot, i) => bots[i].sync(bot, blend, clock));
-      if (chairView && bout.chair) chairView.update(bout.chair, blend);
+      if (chairView && bout.chair) chairView.update(bout.chair, blend, highlightChair);
       if (bout.jetpack && !drawPack) drawPack = makeJetpackView(scene, you.bones.trunk, 1.06 - LIMBS[0].center[1], you.outfit, calm);
       drawPack?.(bout.jetpack, dt);
       syncWeapons(bout.groundWeapons);

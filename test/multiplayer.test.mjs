@@ -7,7 +7,8 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Match } from '../server/match.mjs';
 import { startArenaServer } from '../server/start.mjs';
-import { MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
+import { CHANT_SECONDS, MAX_HP, WIN_SCORE } from '../src/match-rules.mjs';
+import { DOCK_SURFACES } from '../src/world.mjs';
 
 const step = (game, frames) => { for (let i = 0; i < frames; i++) game.step(1 / 60); };
 const input = (game, slot, commands, x = 0, z = 0) => game.receive(slot, { type: 'input', x, z, commands });
@@ -36,7 +37,7 @@ test('a full online loadout exchanges the selected slot and leaves its old weapo
   assert.equal(game.items.size, stock - 1);
 });
 
-test('the server roots an active caster and cancels on key release, damage or lost input', () => {
+test('the server allows slow turns during a chant and cancels on release, damage, lost input or a fall', () => {
   const game = new Match(() => 1), a = game.join(), b = game.join();
   const caster = game.players.get(a), target = game.players.get(b);
   caster.inventory.take('spellbook');
@@ -44,14 +45,26 @@ test('the server roots an active caster and cancels on key release, damage or lo
   const send = (commands, held, x = 0) => game.receive(a, { type: 'input', commands, x, z: 0, attackHeld: held });
   const start = caster.mover.player.x;
   send(['attack'], true, 1); step(game, 10);
+  const turn = caster.mover.player.x;
+  assert.ok(turn - start > 0.13 && turn - start < 0.18);
   send(['jump', 'dash'], true, -1); step(game, 10);
   assert.ok(caster.attack.age > 0.3 && caster.mover.player.grounded);
-  assert.equal(caster.mover.player.x, start);
+  assert.ok(turn - caster.mover.player.x > 0.1 && turn - caster.mover.player.x < 0.18);
+  assert.equal(game.snapshot().players.find(p => p.slot === a).heading, -Math.PI / 2);
   send(['attackUp'], false); step(game, 1); assert.equal(caster.attack, null);
   send(['attack'], true); step(game, 1);
   game.damage(caster, target, 1, 0, 1, 0); assert.equal(caster.attack, null);
   send(['attack'], true); step(game, 1); assert.ok(caster.attack);
   step(game, 23); assert.equal(caster.attack, null);
+  const quay = DOCK_SURFACES[0];
+  caster.mover.reposition({ x: quay.x1 - 0.001, z: 3.5 });
+  for (let i = 0; i < Math.round(CHANT_SECONDS * 60) - 1; i++) {
+    if (i % 6 === 0) send(i ? [] : ['attack'], true);
+    step(game, 1);
+  }
+  assert.ok(caster.attack && !caster.attack.spent);
+  send([], true, 1); step(game, 1);
+  assert.ok(!caster.mover.player.grounded && !caster.attack);
   assert.equal(game.nextShot, 1); assert.equal(game.fireballs.length, 0);
 });
 

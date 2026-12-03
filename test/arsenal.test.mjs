@@ -10,12 +10,13 @@ import { makeChantView, makeFireballView } from '../src/fireball-view.mjs';
 import { BajijiaFlex, makeBajijiaAnimator } from '../src/bajijia.mjs';
 import { weaponModel } from '../src/weapon-models.mjs';
 import { makeCombat } from '../src/combat.mjs';
+import { CHAIR_HEIGHT } from '../src/wheelchair.mjs';
 import { makeActor } from '../src/actor.mjs';
 import { makePracticePartners } from '../src/practice.mjs';
 import { RingBout } from '../src/ring-bout.mjs';
 import { STEP, STRIKES } from '../src/ring-physics.mjs';
 import { Match } from '../server/match.mjs';
-import { ATTACKS, BOLT_STACK_LIMIT, FIREBALL, MAX_HP, WEAPON_KINDS } from '../src/match-rules.mjs';
+import { ATTACKS, BOLT_STACK_LIMIT, CHANT_SECONDS, FIREBALL, MAX_HP, WEAPON_KINDS } from '../src/match-rules.mjs';
 import { CAMPAIGN } from '../src/campaign.mjs';
 import { RING_DECK, RING_X, RING_Z, GROUND, floorAt, seededRandom } from '../src/world.mjs';
 
@@ -122,6 +123,35 @@ test('the same shot near the edge is survivable on first hit and causes a ring-o
   const first = trial(0), fourth = trial(3);
   assert.equal(first.winner, null); assert.equal(fourth.winner, 'you');
   assert.ok(Math.abs(fourth.peak / first.peak - 1.75) < 0.02);
+});
+
+test('a held shovel in the physical bout waits for release and delivers a stronger, higher scoop', () => {
+  function swing(holdFrames) {
+    const bout = quietRing();
+    place(bout.you, RING_X, RING_Z); place(bout.bot, RING_X, RING_Z + 1.18);
+    bout.you.inventory.take('shovel');
+    bout.you.hasDrink = true;
+    for (let i = 0; i < holdFrames; i++) {
+      bout.tick({ ...idle, facing: 0, attackHeld: true, commands: i ? [] : ['attack'] });
+    }
+    assert.equal(bout.you.attack.charging, true);
+    assert.equal(bout.you.drinking, false);
+    assert.equal(bout.you.hasDrink, true);
+    assert.equal(bout.hits.length, 0);
+    bout.tick({ ...idle, commands: ['attackUp'] });
+    let push = 0, lift = 0;
+    for (let i = 0; i < 100; i++) {
+      bout.tick(idle);
+      push = Math.max(push, bout.bot.core.velocity.z);
+      lift = Math.max(lift, bout.bot.core.velocity.y);
+    }
+    assert.equal(bout.hits.filter(h => h.kind === 'shovel').length, 1);
+    assert.equal(bout.you.attack, null);
+    return { push, lift };
+  }
+  const tap = swing(6), full = swing(140);
+  assert.ok(full.push > tap.push * 1.25, `push ${tap.push} → ${full.push}`);
+  assert.ok(full.lift > tap.lift * 1.5, `lift ${tap.lift} → ${full.lift}`);
 });
 
 test('the shovel scoops and the bow can be placed by the feet and immediately recovered', () => {
@@ -292,6 +322,69 @@ test('the practice doll bends the held silicone model through a J swing, hits on
   assert.equal(combat.weapons.heldModel, item.mesh);
 });
 
+test('practice shovel tap, half charge and full charge scale horizontal and vertical hits independently', t => {
+  for (const [frames, ratio] of [[8, 0], [81, 0.5], [144, 1], [210, 1]]) {
+    const { combat, partner } = practiceWithPartner(), held = { ...idle, attackHeld: true };
+    const item = combat.weapons.items.find(w => w.kind === 'shovel');
+    const { x, z } = item.marker.position;
+    Object.assign(combat.player, { x, y: GROUND, z });
+    combat.act('pickup', idle); assert.equal(combat.weapons.equipped, 'shovel');
+    Object.assign(combat.player, { x: -2, y: GROUND, z: 1.85 });
+    Object.assign(partner.player, { x: -2, y: GROUND, z: 3.05 });
+    const shove = t.mock.method(partner.mover, 'shove');
+    combat.act('attack', held);
+    for (let i = 0; i < frames; i++) combat.step(held, 1 / 120);
+    assert.ok(Math.abs(combat.shovelCharge - ratio) < 1e-8);
+    assert.equal(shove.mock.callCount(), 0);
+    assert.equal(combat.player.z, 1.85);
+    combat.act('attackUp', idle);
+    for (let i = 0; i < 90; i++) combat.step(idle, 1 / 120);
+    assert.equal(shove.mock.callCount(), 1);
+    assert.ok(Math.abs(shove.mock.calls[0].arguments[2] - 11.2 * (1 + 0.6 * ratio)) < 1e-8);
+    assert.ok(Math.abs(partner.player.vy - 3.9 * (1 + ratio)) < 1e-8);
+    assert.equal(combat.busy, false);
+    combat.act('attack', held); combat.step(held, 1 / 60); combat.act('cancelHold', idle);
+    assert.equal(combat.busy, false);
+  }
+});
+
+test('an online shovel strike uses server hold time, hits once after release and discards interrupted charges', () => {
+  function swing(frames, interruption) {
+    const match = new Match(() => 0.99), slot = match.join(), opponent = match.join();
+    const attacker = match.players.get(slot), target = match.players.get(opponent);
+    const step = () => match.step(1 / 60);
+    for (let i = 0; i < 61; i++) step();
+    attacker.inventory.take('shovel');
+    attacker.mover.reposition({ x: -2.5, z: 2.3 }); target.mover.reposition({ x: -1.25, z: 2.3 });
+    attacker.heading = Math.PI / 2;
+    for (let i = 0; i < frames; i++) {
+      if (!(i % 4)) match.receive(slot, { type: 'input', attackHeld: true, commands: i ? [] : ['attack'] });
+      step();
+    }
+    const state = match.snapshot().players.find(p => p.slot === slot).attack;
+    assert.ok(state.charging && state.progress < ATTACKS.shovel.from);
+    assert.ok(Math.abs(state.heldSeconds - Math.min(frames / 60, 1.2)) < 1e-8);
+    assert.equal(target.hp, MAX_HP);
+    if (interruption === 'hit') match.damage(attacker, target, 10, 20, 1, 0);
+    else if (interruption !== 'timeout')
+      match.receive(slot, { type: 'input', attackHeld: false, commands: [interruption || 'attackUp'] });
+    let lift = 0, push = 0;
+    for (let i = 0; i < 60; i++) {
+      const previous = target.mover.player.x;
+      step();
+      lift = Math.max(lift, target.mover.player.vy);
+      push = Math.max(push, (target.mover.player.x - previous) * 60);
+    }
+    assert.equal(target.hp, interruption ? MAX_HP : MAX_HP - ATTACKS.shovel.damage);
+    assert.equal(attacker.attack, null);
+    return { push, lift };
+  }
+  const tap = swing(3), full = swing(96);
+  assert.ok(Math.abs(full.push / tap.push - 1.6) < 1e-8);
+  assert.ok(Math.abs(full.lift / tap.lift - 2) < 1e-8);
+  for (const reason of ['cancelHold', 'timeout', 'hit']) swing(80, reason);
+});
+
 test('practice repeated J shots stick to the partner, shove progressively harder and leave the bow equipped', () => {
   const { partners, combat, partner } = practiceWithPartner();
   const bow = combat.weapons.items.find(item => item.kind === 'crossbow');
@@ -418,8 +511,15 @@ test('book particles build up on the moving hand and the seal disappears on rele
   show(0); assert.ok(seal.visible && coal.scale.x === first && grip.children.length === 1);
 });
 
-test('a short press, an interrupted chant or an airborne press cannot produce a practice fireball', () => {
+const chantFrames = Math.round(CHANT_SECONDS * 60), ringChantTicks = Math.round(CHANT_SECONDS / STEP);
+
+test('practice chanting allows a slow walk, blocks jumping and can be interrupted before two seconds', () => {
   const { combat, scene } = practiceWithPartner(), held = { ...idle, attackHeld: true };
+  assert.equal(CHANT_SECONDS, 2);
+  Object.assign(combat.player, combat.jetpack.position);
+  combat.act('ride', idle);
+  assert.ok(combat.jetpack.equipped);
+  const fuel = combat.jetpack.fuel;
   const drop = combat.weapons.items.find(item => item.kind === 'spellbook').marker.position;
   Object.assign(combat.player, { x: drop.x, y: GROUND, z: drop.z });
   combat.act('pickup', idle);
@@ -429,9 +529,11 @@ test('a short press, an interrupted chant or an airborne press cannot produce a 
   combat.player.grounded = true;
   combat.act('attack', held);
   combat.act('dash', held); combat.act('jump', held);
-  for (let i = 0; i < 148; i++) combat.step({ ...held, x: 1 }, 1 / 60);
+  for (let i = 0; i < chantFrames - 1; i++) combat.step({ ...held, x: -1, jumpHeld: true, dashHeld: true }, 1 / 60);
   assert.ok(combat.charge > 0.98 && combat.player.grounded);
-  assert.deepEqual([combat.player.x, combat.player.z], [drop.x, drop.z]);
+  assert.ok(drop.x - combat.player.x > 1.9 && drop.x - combat.player.x < 2.05);
+  assert.equal(combat.player.z, drop.z);
+  assert.equal(combat.jetpack.fuel, fuel);
   combat.act('attackUp', idle);
   combat.step(idle, 1 / 60);
   assert.equal(combat.charge, null); assert.equal(combat.busy, false);
@@ -439,6 +541,41 @@ test('a short press, an interrupted chant or an airborne press cannot produce a 
   combat.act('attack', held); combat.step(held, 0.1);
   combat.shove(1, 0, 0.5);
   assert.equal(combat.charge, null);
+});
+
+test('a moving practice wheelchair brakes on the bridge for a full chant and launches the fireball forwards', () => {
+  const { combat, scene } = practiceWithPartner(), { player, chair } = combat;
+  const book = combat.weapons.items.find(item => item.kind === 'spellbook').marker.position;
+  Object.assign(player, { x: book.x, y: GROUND, z: book.z });
+  combat.act('pickup', idle);
+  const body = chair.body;
+  body.position.set(3.4, GROUND + CHAIR_HEIGHT, 1.55);
+  body.quaternion.setFromEuler(0, Math.PI / 2, 0);
+  body.aabbNeedsUpdate = true;
+  Object.assign(player, { x: 2.5, y: GROUND, z: 1.55 });
+  combat.act('ride', idle);
+  assert.equal(chair.rider, player);
+  for (let i = 0; i < 65 && (player.x < 4.72 || !chair.grounded); i++) combat.step({ ...idle, x: 1 }, 1 / 60);
+  assert.ok(player.x > 4.7 && player.x < 5.6 && chair.speed > 2 && chair.grounded);
+  const held = { ...idle, z: -1, dashHeld: true, attackHeld: true };
+  combat.act('attack', held);
+  combat.step(held, 1 / 60);
+  combat.act('attackUp', idle);
+  assert.equal(combat.charge, null);
+  combat.act('attack', held);
+  const x = player.x, z = player.z, yaw = chair.heading;
+  for (let i = 0; i < chantFrames - 1; i++) {
+    if (i === 50) combat.act('ride', held);
+    combat.step(held, 1 / 60);
+    assert.ok(chair.rider === player && !chair.ramming && !chair.charge);
+    assert.ok(Math.hypot(player.x - x, player.z - z) < 0.05 && Math.cos(chair.heading - yaw) > 0.999);
+  }
+  assert.ok(combat.charge > 0.99 && !scene.getObjectByName('Fireball'));
+  combat.step(held, 1 / 60);
+  const ball = scene.getObjectByName('Fireball'), start = ball.position.clone();
+  assert.equal(scene.children.filter(node => node.name === 'Fireball').length, 1);
+  for (let i = 0; i < 8; i++) combat.step({ ...idle, x: 1 }, 1 / 60);
+  assert.ok(ball.position.x - start.x > 1 && chair.speed > 0.3 && player.seated);
 });
 
 test('the practice book can be picked up, cast repeatedly and put down without firing', () => {
@@ -450,15 +587,20 @@ test('the practice book can be picked up, cast repeatedly and put down without f
   const strengths = [], shove = partner.mover.shove;
   partner.mover.shove = (dx, dz, strength) => { strengths.push(strength); shove(dx, dz, strength); };
   for (let shot = 0; shot < 2; shot++) {
-    Object.assign(partner.player, { x, y: GROUND, z: z + 2, vy: 0, grounded: true });
+    Object.assign(combat.player, { x: -2, z: 0.45 });
     const held = { ...idle, attackHeld: true };
     combat.act('attack', held);
-    for (let i = 0; i < 149; i++) {
-      combat.step({ ...held, x: 1 }, 1 / 60);
+    for (let i = 0; i < chantFrames - 1; i++) {
+      const input = shot ? held : i < 60 ? { ...held, x: 1 } : { ...held, z: 1 };
+      combat.step(input, 1 / 60);
       assert.equal(scene.getObjectByName('Fireball'), undefined);
     }
     assert.ok(combat.charge > 0.99);
-    assert.deepEqual([combat.player.x, combat.player.z], [x, z]);
+    if (shot === 0) {
+      assert.ok(combat.player.x > -1.05 && combat.player.z > 1.38);
+    } else assert.deepEqual([combat.player.x, combat.player.z], [-2, 0.45]);
+    const targetZ = combat.player.z + 2;
+    Object.assign(partner.player, { x: combat.player.x, y: GROUND, z: targetZ, vy: 0, grounded: true });
     combat.step(held, 1 / 60);
     assert.ok(scene.getObjectByName('Fireball'));
     for (let i = 0; i < 180; i++) combat.step(held, 1 / 60);
@@ -467,7 +609,7 @@ test('the practice book can be picked up, cast repeatedly and put down without f
     assert.equal(partner.player.vy, FIREBALL.lift);
     assert.equal(combat.weapons.equipped, 'spellbook');
     partners.step(combat.player, () => {}, 1 / 60);
-    assert.ok(partner.player.y > GROUND && partner.player.z > z + 2);
+    assert.ok(partner.player.y > GROUND && partner.player.z > targetZ);
   }
   assert.equal(strengths.length, 2);
   assert.equal(partner.bolts.length, 0);
@@ -481,11 +623,12 @@ test('one spellbook hit can ring out an opponent and campaign AI selects the boo
   place(bout.you, x + 4, RING_Z); place(bout.bot, x, RING_Z);
   bout.you.inventory.take('spellbook');
   const held = { ...idle, attackHeld: true };
-  bout.tick({ ...held, facing: -Math.PI / 2, commands: ['attack'] });
-  for (let i = 1; i < 224; i++) bout.tick({ ...held, x: 1, z: 1, commands: i === 60 ? ['jump', 'dash'] : [] });
+  bout.tick({ ...held, facing: 0, commands: ['attack'] });
+  for (let i = 1; i < ringChantTicks - 1; i++) bout.tick({ ...held, x: -1, commands: i === 60 ? ['jump', 'dash'] : [] });
   assert.ok(bout.you.chanting); assert.equal(bout.fireballs.length, 0);
-  assert.ok(Math.hypot(bout.you.player.x - x - 4, bout.you.player.z - RING_Z) < 0.12);
+  assert.ok(bout.you.player.x < x + 3.1 && bout.you.player.x > x + 1.9 && bout.you.grounded);
   bout.tick(held); assert.equal(bout.fireballs.length, 1);
+  assert.ok(bout.fireballs[0].vx < -9 && bout.fireballs[0].x < bout.you.player.x);
   for (let i = 0; i < 220; i++) bout.tick(idle);
   assert.equal(bout.hits.filter(hit => hit.kind === 'fireball').length, 1);
   assert.equal(bout.winner, 'you');
@@ -493,9 +636,10 @@ test('one spellbook hit can ring out an opponent and campaign AI selects the boo
   const ai = new RingBout(seededRandom(7), 1, CAMPAIGN[3]);
   for (const bot of ai.bots.slice(1)) bot.brain.think = () => idle;
   while (ai.phase === 'ready') ai.tick(idle);
-  place(ai.bot, RING_X, RING_Z); place(ai.you, RING_X + 4, RING_Z);
+  place(ai.bot, RING_X, RING_Z); place(ai.you, RING_X + 7, RING_Z);
   ai.bot.inventory.take('spellbook'); ai.brain.wait = 0;
-  for (let i = 0; i < 224; i++) { ai.tick(idle); assert.ok(ai.bot.chanting); }
+  for (let i = 0; i < ringChantTicks - 1; i++) { ai.tick(idle); assert.ok(ai.bot.chanting); }
+  assert.ok(ai.bot.player.x > RING_X + 0.5 && ai.bot.player.x < RING_X + 2);
   assert.equal(ai.fireballs.length, 0);
   ai.tick(idle); assert.equal(ai.fireballs[0].owner, ai.bot);
 });
@@ -511,15 +655,17 @@ test('online fireballs synchronize flight and impact, then credit the caster for
   act('pickup'); step(1);
   Object.assign(caster.mover.player, { x: -1.8, y: GROUND, z: 3 });
   Object.assign(target.mover.player, { x: 2.3, y: GROUND, z: 3 });
-  caster.heading = Math.PI / 2;
-  for (let frame = 0; frame < 149; frame++) {
-    if (frame % 6 === 0) game.receive(a, { type: 'input', x: 0, z: 0, attackHeld: true, commands: frame ? [] : ['attack'] });
+  caster.heading = 0;
+  for (let frame = 0; frame < chantFrames - 1; frame++) {
+    if (frame % 6 === 0) game.receive(a, { type: 'input', x: frame > 0 && frame <= 60 ? 1 : 0, z: 0, attackHeld: true, commands: frame ? [] : ['attack'] });
     step(1);
   }
+  const syncedCaster = game.snapshot().players.find(p => p.slot === a);
+  assert.ok(syncedCaster.x > -0.85 && syncedCaster.x < -0.7 && syncedCaster.attack.progress > 0.8);
   assert.equal(game.snapshot().fireballs.length, 0);
   step(1);
   const flying = game.snapshot().fireballs[0];
-  assert.ok(flying.vx > 0 && !flying.burst);
+  assert.ok(flying.vx > 0 && flying.x > syncedCaster.x && !flying.burst);
   step(22);
   const burst = game.snapshot().fireballs[0];
   assert.ok(burst.burst && burst.id === flying.id);

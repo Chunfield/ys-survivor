@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { START, GROUND, boundsOf, RESIDENT, RING_X } from './world.mjs';
+import { JET_FUEL_SECONDS } from './jetpack.mjs';
+import { SIP_SECONDS, BOOST_SECONDS } from './energy.mjs';
 import { makeFootShadow } from './terrain.mjs';
 import { addEnvironment } from './scenery.mjs';
 import { loadActorFactory, makeActor } from './actor.mjs';
@@ -11,7 +13,7 @@ import { makeMinimap } from './minimap.mjs';
 import { makeOnlineSession } from './match-client.mjs';
 import { makeRingSession } from './ring-session.mjs';
 import { setupInvite } from './match-invite.mjs';
-import { gameRoute, menuURL, soloURL, campaignURL, setupMenu, setupPlayMenu } from './menu.mjs';
+import { gameRoute, menuURL, soloURL, campaignURL, duelURL, setupMenu, setupPlayMenu } from './menu.mjs';
 import { readLook } from './appearance.mjs';
 import { setupWeaponGuide } from './weapon-guide.mjs';
 import { setupWardrobe } from './wardrobe.mjs';
@@ -23,7 +25,7 @@ function decodeModel(element) {
   return Uint8Array.from(atob(element.textContent.trim()), c => c.charCodeAt(0)).buffer;
 }
 
-async function start(room, ring, stage) {
+async function start(room, ring, stage, duelRole) {
   const hud = document.querySelector('#hud');
   let session;
   const paused = () => menu.paused || session?.paused;
@@ -37,7 +39,7 @@ async function start(room, ring, stage) {
   });
   const input = makeInput(hud.querySelector('#stick'), hud.querySelectorAll('[data-command]'),
     () => menu.open || invitation?.open || !session || session.blocked, ring, !room);
-  const invitation = room ? setupInvite(room, input.reset) : null;
+  const invitation = room ? setupInvite(room, input.reset, duelRole) : null;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
   renderer.shadowMap.enabled = true;
@@ -72,7 +74,7 @@ async function start(room, ring, stage) {
   npcSource.remove();
   if (!ring) scene.add(actor.root);
   const createSession = room ? makeOnlineSession : ring ? makeRingSession : makePracticeSession;
-  session = createSession({ scene, actor, createActor, resident, hud, room, calm, stage, look: readLook(),
+  session = createSession({ scene, actor, createActor, resident, hud, room, duelRole, calm, stage, look: readLook(),
     resetInput: input.reset, resetTime: loop.resetTime, onStageChange(nextStage) {
       describeBout(nextStage);
       const url = campaignURL(location.href, nextStage.number);
@@ -166,16 +168,22 @@ function setModeName(name) {
   canvas.setAttribute('aria-label', name);
 }
 
-const flightHelp = '靠近喷气背包按 F 穿戴，轻点空格跳跃，长按空格配合方向键飞行。落地松开空格补充燃料，再按 F 可卸下。';
+const flightHelp = '靠近喷气背包按 F 穿戴，轻点空格跳跃，长按空格配合方向键飞行。满油可累计喷射 ' + JET_FUEL_SECONDS + ' 秒，落地可按 F 卸下，剩余燃料随背包保留。';
+const chairHelp = '靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。';
 
 function describeBout(stage) {
   setModeName('战役 · 第 ' + stage.number + ' / ' + CAMPAIGN.length + ' 关 · ' + stage.name);
-  const vehicleHelp = stage.vehicles.map(v => v.kind === 'jetpack' ? flightHelp : '靠近轮椅按 F 上下车，坐下后长按 Shift 加速冲撞。').join('');
-  document.getElementById('instructions').textContent = '将所有对手打下浮台获胜。WASD 或方向键移动，空格跳台。J 攻击，K 重推。点按 E 拾取地面物品，满栏时替换手持武器。长按 E 0.4 秒将手中物品放在脚边。1、2、3 选择已解锁的栏位，再按一次收起。重击和猛烈碰撞更容易击落武器。通关第 2、4 关各解锁一格。拿到饮料后长按 J 五秒获得强化。' +
+  const vehicleHelp = stage.vehicles.map(v => v.kind === 'jetpack' ? flightHelp : chairHelp).join('');
+  document.getElementById('instructions').textContent = '将所有对手打下浮台获胜。WASD 或方向键移动，空格跳台。J 攻击，K 重推。点按 E 拾取地面物品，满栏时替换手持武器。长按 E 0.4 秒将手中物品放在脚边。1、2、3 选择已解锁的栏位，再按一次收起。重击和猛烈碰撞更容易击落武器。通关第 2、4 关各解锁一格。' +
+    `拿到功能饮料后长按 J ${SIP_SECONDS} 秒饮用。接下来 ${BOOST_SECONDS} 秒内，移动和出招更快，攻击击退更强，受击时硬直更短，也更难被击飞或打掉武器。` +
     vehicleHelp + '按 Esc 暂停或继续。';
 }
 
-const route = gameRoute(location.href);
+const route = gameRoute(location.href, globalThis.history?.state);
+if (route.duelRole === 'host' && location.hash === '#host') {
+  // Keep the host role across a reload. Copying the address always gives friends a guest link.
+  history.replaceState({ ...history.state, duelHost: route.room }, '', duelURL(location.href, route.room));
+}
 if (route.mode === 'menu') {
   setupMenu(location.href);
   setupWeaponGuide();
@@ -197,16 +205,16 @@ if (route.mode === 'menu') {
       exit.textContent = '返回主菜单';
     } else {
       setModeName('练习模式');
-      document.getElementById('instructions').textContent = '靠近并面向练习假人，点按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。点按 E 拾取地上武器，满栏时替换手持武器。长按 E 0.4 秒将武器放在脚边。数字键选择栏位，再按一次收起。' + flightHelp + '按 Esc 暂停。';
+      document.getElementById('instructions').textContent = '靠近并面向练习假人，点按 E 添加、调整或关闭 AI 陪练。WASD 或方向键移动，空格跳跃，Shift 短冲，J 轻攻击。点按 E 拾取地上武器，满栏时替换手持武器。长按 E 0.4 秒将武器放在脚边。数字键选择栏位，再按一次收起。' + chairHelp + flightHelp + '按 Esc 暂停。';
     }
   } else {
-    setModeName('联机对战');
+    setModeName(route.duelRole ? '双人联机' : '联机对战');
     document.getElementById('instructions').textContent += '按 Esc 打开对局菜单。';
   }
   for (const link of document.querySelectorAll('[data-menu-link]')) link.href = menuURL(location.href).href;
   canvas.hidden = false;
   status.hidden = false;
-  start(route.room, ring, stage).catch(error => {
+  start(route.room, ring, stage, route.duelRole).catch(error => {
     console.error(error);
     status.textContent = '场景未能加载。请使用支持 WebGL 2 的浏览器，并启用硬件加速后重新打开。';
     status.hidden = false;

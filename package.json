@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "cannon-es": "0.20.0",
+    "peerjs": "1.5.5",
     "three": "0.187.0",
     "ws": "8.23.1"
   },

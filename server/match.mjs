@@ -1,7 +1,8 @@
-import { makeMover } from '../src/motion.mjs';
+import { makeMover, liftWithShovel } from '../src/motion.mjs';
 import { normalizeLook } from '../src/appearance.mjs';
 import { WATER, GROUND, TARGET, RESIDENT, DOCK_SURFACES, targetEntry, blockedAt, dropAtFeet, floorAt, safeDrop, touchesTarget } from '../src/world.mjs';
-import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, FIREBALL, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE, bajijiaSwing } from '../src/match-rules.mjs';
+import { ATTACKS, BOLT_IMPACT_GAIN, BOLT_SHOVE, CHANT_MOVE_SCALE, FIREBALL, WEAPONS, CAPACITY, MAX_HP, WIN_SCORE, advanceAttack, bajijiaSwing, shovelImpact } from '../src/match-rules.mjs';
+import { YS_MODIFIERS } from '../src/character-stats.mjs';
 
 import { fireBolt, advanceBolts, stickBolt, uprightAnchor, uprightHit } from '../src/bolts.mjs';
 import { advanceFireballs, castFireball } from '../src/fireballs.mjs';
@@ -148,12 +149,19 @@ export class Match {
       p.mover.stopMoving();
     }
     p.attack = { kind, age: 0, progress: 0, spent: false, left: kind === 'fist' && p.nextLeft, airborne: !p.mover.player.grounded };
+    if (kind === 'shovel') Object.assign(p.attack, { charging: true, heldSeconds: 0 });
     if (kind === 'fist') p.nextLeft = !p.nextLeft;
   }
   commands(p) {
     if (p.attack?.kind === 'spellbook' && !p.attack.spent && (!p.input.attackHeld || !p.mover.player.grounded)) p.attack = null;
-    if ((!p.attack || p.attack.kind === 'crossbow') && (p.input.x || p.input.z)) p.heading = Math.atan2(p.input.x, p.input.z);
+    if ((!p.attack || p.attack.charging || p.attack.kind === 'crossbow' || p.attack.kind === 'spellbook') &&
+        (p.input.x || p.input.z)) p.heading = Math.atan2(p.input.x, p.input.z);
     for (const cmd of p.commands) {
+      if (p.attack?.charging) {
+        if (cmd === 'attackUp') p.attack.charging = false;
+        else if (cmd === 'cancelHold') p.attack = null;
+        continue;
+      }
       if (p.attack?.kind === 'spellbook' && !p.attack.spent) {
         if (cmd === 'attackUp' || cmd === 'cancelHold') p.attack = null;
         continue;
@@ -183,6 +191,7 @@ export class Match {
       } else if (!p.attack) p.inventory.select(cmd);
     }
     p.commands.clear();
+    if (p.attack?.charging && !p.input.attackHeld) p.attack.charging = false;
   }
   launch(p, heading, speed, lift, damaging) {
     const kind = p.inventory.release(!damaging);
@@ -201,8 +210,8 @@ export class Match {
   }
   damage(victim, attacker, amount, impulse, dx, dz) {
     if (this.phase !== 'playing' || !victim.hp || this.now < victim.immuneUntil) return;
-    if (victim.attack?.kind === 'spellbook' && !victim.attack.spent) victim.attack = null;
-    this.tryDisarm(victim, amount, impulse, dx, dz);
+    if (victim.attack?.charging || (victim.attack?.kind === 'spellbook' && !victim.attack.spent)) victim.attack = null;
+    this.tryDisarm(victim, amount, impulse * YS_MODIFIERS.power * YS_MODIFIERS.hitTaken, dx, dz);
     victim.hp = Math.max(0, victim.hp - amount);
     if (!victim.hp) this.knockout(victim, attacker);
   }
@@ -227,8 +236,8 @@ export class Match {
     const a = p.attack;
     if (!a) return;
     const rules = ATTACKS[a.kind], body = p.mover.player;
-    a.age += dt;
-    a.progress = Math.min(1, a.age / rules.duration);
+    a.progress = advanceAttack(a, rules.duration, dt);
+    if (a.charging) return;
     const angle = a.kind === 'bajijia' ? p.heading + bajijiaSwing(a.progress - 0.09) : p.heading;
     const dx = Math.sin(angle), dz = Math.cos(angle);
     if (rules.release !== undefined && !a.spent && a.progress + 1e-9 >= rules.release) {
@@ -252,13 +261,13 @@ export class Match {
       if (nearest) {
         a.spent = true;
         const closing = Math.max(0, dx * body.vx + dz * body.vz);
-        const impulse = rules.impulse + closing * 2;
+        const force = shovelImpact(a.heldSeconds);
+        const impulse = (rules.impulse + closing * 2) * force.knockback;
         this.damage(nearest, p, rules.damage, impulse, dx, dz);
         if (rules.shove && nearest.hp) this.push(nearest, p, dx, dz, rules.shove);
         if (a.kind === 'shovel' && nearest.hp) {
-          this.push(nearest, p, dx, dz, 10);
-          const body = nearest.mover.player;
-          if (body.grounded) { body.grounded = false; body.vy = 3.9; }
+          this.push(nearest, p, dx, dz, 10 * force.knockback);
+          liftWithShovel(nearest.mover.player, force.lift);
         }
       }
     }
@@ -268,7 +277,7 @@ export class Match {
     }
   }
   push(victim, attacker, dx, dz, strength) {
-    victim.mover.shove(dx, dz, strength);
+    victim.mover.shove(dx, dz, strength * YS_MODIFIERS.power);
     victim.lastPush = { attacker, time: this.now };
   }
   stepShots(dt) {
@@ -299,7 +308,7 @@ export class Match {
       if (!p.hp) return;
       this.push(p, caster, ball.vx, ball.vz, FIREBALL.shove);
       p.mover.player.grounded = false;
-      p.mover.player.vy = Math.max(p.mover.player.vy, FIREBALL.lift);
+      p.mover.player.vy = Math.max(p.mover.player.vy, FIREBALL.lift * YS_MODIFIERS.power * YS_MODIFIERS.hitTaken);
       p.attack = null; p.buffer = false;
     });
   }
@@ -340,11 +349,15 @@ export class Match {
         if (this.now >= p.reviveAt) spawn(p, this.now);
         continue;
       }
-      if (this.now - p.inputAt > 0.35) p.input = { x: 0, z: 0 };
+      if (this.now - p.inputAt > 0.35) {
+        p.input = { x: 0, z: 0 };
+        if (p.attack?.charging) p.attack = null;
+      }
       this.commands(p);
       const chanting = p.attack?.kind === 'spellbook' && !p.attack.spent;
-      const scale = chanting ? 0 : p.attack && p.attack.kind !== 'crossbow' && p.attack.progress < 0.68 ? 0.68 : 1;
+      const scale = chanting ? CHANT_MOVE_SCALE : p.attack && p.attack.kind !== 'crossbow' && p.attack.progress < 0.68 ? 0.68 : 1;
       const result = p.mover.step(p.input, dt, scale, 0, p.heading);
+      if (chanting && !p.mover.player.grounded) p.attack = null;
       if (result.respawned) {
         const push = p.lastPush;
         if (push?.attacker && this.now - push.time < 2 && this.players.get(push.attacker.slot) === push.attacker)
@@ -368,7 +381,8 @@ export class Match {
         return { slot: p.slot, look: p.look, bolts: [...p.bolts], x, y, z, vy, grounded, dash, landing, heading: p.heading, life: p.life, hp: p.hp,
           score: p.score, weapon: p.inventory.weapon, slots: [...p.inventory.slots], selected: p.inventory.selected, lastDisarm: p.inventory.lastDisarm, revive: Math.max(0, p.reviveAt - this.now),
           shield: p.immuneUntil > this.now, pickup: !available ? null : available === 'resident' ? (p.inventory.full ? 'full' : 'refill') : available.kind,
-          attack: a ? { kind: a.kind, progress: a.progress, left: a.left, airborne: a.airborne } : null };
+          attack: a ? { kind: a.kind, progress: a.progress, left: a.left, airborne: a.airborne,
+            ...(a.kind === 'shovel' ? { charging: !!a.charging, heldSeconds: a.heldSeconds ?? 0 } : {}) } : null };
       }),
       bolts: this.bolts.map(({ id, x, y, z, vx, vy, vz }) => ({ id, x, y, z, vx, vy, vz })),
       fireballs: this.fireballs.map(({ id, x, y, z, vx, vy, vz, burst, life }) => ({ id, x, y, z, vx, vy, vz, burst, life })),

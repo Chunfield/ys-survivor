@@ -97,20 +97,13 @@
 .mode-symbol i::before { top:0; left:5px; width:8px; height:8px; border-radius:50%; }
 .mode-symbol i::after { bottom:1px; left:1px; width:16px; height:11px; border-radius:9px 9px 3px 3px; }
 .group-symbol i { position:absolute; top:10px; left:12px; transform:scale(.83); }
-.group-symbol i:first-child { transform:translate(-7px,-2px) scale(.67); opacity:.75; }
-.group-symbol i:last-child { transform:translate(7px,-2px) scale(.67); opacity:.75; }
+.group-symbol i:first-child { transform:translate(-6px,-1px) scale(.78); }
+.group-symbol i:last-child { transform:translate(6px,1px) scale(.78); opacity:.8; }
 .mode-text { display:grid; gap:4px; min-width:0; }
 .mode-text strong { font-size:clamp(18px,1.55vw,24px); line-height:1.15; letter-spacing:.055em; }
 .mode-text small { font-size:clamp(11px,.96vw,14px); line-height:1.25; }
 .mode-solo small { color:#4e6256; }
 .mode-online small { color:#c4d0b8; }
-.mode-online:disabled {
-  color:#c7c7c7; background:#393939; border-color:#666; box-shadow:inset 4px 0 #777;
-  cursor:not-allowed;
-}
-.mode-online:disabled .mode-symbol,.mode-online:disabled small { color:#b5b5b5; }
-.mode-online:disabled .online-description,.mode-online:disabled .mode-arrow,
-.mode-online:not(:disabled) .online-unavailable { display:none; }
 .mode-arrow { position:relative; width:19px; height:2px; background:currentColor; justify-self:end; }
 .mode-arrow::after { content:""; position:absolute; right:0; top:-3px; width:7px; height:7px; border-top:2px solid; border-right:2px solid; transform:rotate(45deg); box-sizing:content-box; }
 @media(hover:hover){
@@ -261,6 +254,11 @@
 #turn-outfit span { font-size:17px;vertical-align:-1px; }
 #turn-outfit:disabled { opacity:.4; }
 .wardrobe-controls { min-width:0;align-self:start;padding-top:4px; }
+.wardrobe-stats { margin-top:16px;padding-top:10px;border-top:1px solid #a6b198;color:#36544d; }
+.wardrobe-stats h3 { margin:0 0 7px;font-size:13px; }
+#ys-stats { display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:0; }
+#ys-stats dt { font-size:12px; }
+#ys-stats dd { margin:2px 0 0;font-size:17px;font-weight:750;color:#234d49; }
 .wardrobe-controls fieldset { min-width:0;margin:0;padding:0;border:0; }
 .wardrobe-controls legend { padding:0;margin:0 0 6px;font-size:13px;font-weight:750;letter-spacing:.08em;color:#445b51; }
 #outfit-presets { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px; }

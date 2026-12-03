@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { ATTACKS, bajijiaSwing, chantProgress } from './match-rules.mjs';
+import { ATTACKS, bajijiaSwing, chantProgress, shovelCharge } from './match-rules.mjs';
 import { makeChantView } from './fireball-view.mjs';
 import { makeWearer } from './accessories.mjs';
 
@@ -16,8 +16,8 @@ export function prepareGait(mesh) {
   geo.computeBoundingBox();
   const bb = geo.boundingBox, H = bb.max.y - bb.min.y, cx = (bb.min.x + bb.max.x) / 2;
   const pos = geo.getAttribute('position');
-  const arrays = Array.from({ length: 10 }, () => new Float32Array(pos.count * 3));
-  const [stride, liftLeft, liftRight, reachX, reachY, reachZ, leftX, leftY, leftZ, tuck] = arrays;
+  const arrays = Array.from({ length: 11 }, () => new Float32Array(pos.count * 3));
+  const [stride, liftLeft, liftRight, reachX, reachY, reachZ, leftX, leftY, leftZ, tuck, sit] = arrays;
   for (let i = 0; i < pos.count; i++) {
     const x = (pos.getX(i) - cx) / H, y = (pos.getY(i) - bb.min.y) / H;
     const side = THREE.MathUtils.clamp(x / 0.035, -1, 1);
@@ -38,6 +38,10 @@ export function prepareGait(mesh) {
     // Pull one knee up and fold the trailing shin back during flight.
     tuck[n + 1] = H * leg * (0.082 - 0.036 * side);
     tuck[n + 2] = H * leg * (0.03 - 0.105 * side);
+    // Bend the thighs from the hip and bring the shins forward to the footrests.
+    const thigh = THREE.MathUtils.clamp(0.365 - y, 0, 0.19), shin = Math.max(0, 0.175 - y);
+    sit[n + 1] = H * (thigh * 0.73 + shin * 0.045);
+    sit[n + 2] = H * (thigh * 0.96 + shin * 0.30);
   }
   geo.morphTargetsRelative = true;
   geo.morphAttributes.position = arrays.map(a => new THREE.BufferAttribute(a, 3));
@@ -82,11 +86,11 @@ function poseActor(model, name, bounds, height, scale) {
   return {
     root, body, grip, leftPalm, height, outfit: makeWearer(body),
     tick(player, floor, heading, travel, dt, equipped, attack) {
-      root.position.set(player.x, floor, player.z);
+      root.position.set(player.x, floor - (player.seated ? 0.035 : 0), player.z);
       const t = attack?.progress ?? 0, kind = attack?.kind ?? equipped;
       const ranged = kind === 'crossbow' || kind === 'spellbook';
       const delta = Math.atan2(Math.sin(heading - root.rotation.y), Math.cos(heading - root.rotation.y));
-      root.rotation.y += delta * ((attack && !ranged) || player.dash > 0 ? 1 : 1 - Math.exp(-(ranged ? 34 : 24) * dt));
+      root.rotation.y += delta * (player.seated || (attack && !ranged) || player.dash > 0 ? 1 : 1 - Math.exp(-(ranged ? 34 : 24) * dt));
       const speed = dt > 0 ? Math.min(1.25, travel / dt / 5.05) : blend;
       const grounded = player.grounded !== false, landing = player.landing ?? 0;
       const dash = Math.min(1, (player.dash ?? 0) / 0.10);
@@ -122,11 +126,12 @@ function poseActor(model, name, bounds, height, scale) {
         yaw = bajijiaSwing(t); pitch = -0.30 - 0.16 * wind + 0.20 * strike;
         twist = -0.16 * wind + 0.20 * strike; guard = 0.48;
       } else if (kind === 'shovel') {
-        handX = -0.04 + 0.15 * strike; handY = 0.06 - 0.16 * wind + 0.28 * strike;
-        handZ = 0.09 - 0.07 * wind + 0.23 * strike;
+        const draw = shovelCharge(attack?.heldSeconds) * (1 - extension);
+        handX = -0.04 + 0.15 * strike; handY = 0.06 - 0.16 * wind - 0.07 * draw + 0.28 * strike;
+        handZ = 0.09 - 0.07 * wind - 0.09 * draw + 0.23 * strike;
         yaw = -0.21 - 0.55 * wind + 0.59 * strike;
         pitch = -0.24 + 0.78 * wind - 0.91 * strike;
-        twist = -0.31 * wind + 0.38 * strike; guard = 0.72;
+        twist = -0.31 * wind - 0.14 * draw + 0.38 * strike; guard = 0.72;
       } else if (kind === 'crossbow') {
         const shot = ATTACKS.crossbow.release;
         const aim = smooth(t, 0, shot) * (1 - smooth(t, shot + 0.08, 0.60));
@@ -162,7 +167,7 @@ function poseActor(model, name, bounds, height, scale) {
         pitch += 0.72 * strike;
       }
       const breathing = Math.sin(clock * 3.3);
-      const gait = blend * (1 - 0.82 * (wind + strike)) * (1 - air) * (1 - dash);
+      const gait = player.seated ? 0 : blend * (1 - 0.82 * (wind + strike)) * (1 - air) * (1 - dash);
       const step = Math.sin(phase) * gait + 0.45 * dash, transfer = Math.cos(phase);
       const readyY = 0.032 + 0.005 * breathing;
       let rx = handX, ry = readyY + handY, rz = 0.023 + handZ;
@@ -189,7 +194,8 @@ function poseActor(model, name, bounds, height, scale) {
         weights[2] = Math.max(0, transfer) ** 1.35 * gait;
         weights[3] = rx; weights[4] = ry; weights[5] = rz;
         weights[6] = lx; weights[7] = ly; weights[8] = lz;
-        weights[9] = air;
+        weights[9] = player.seated ? 0 : air;
+        weights[10] = player.seated ? 1 : 0;
       }
       const push = Math.max(0, player.vy ?? 0) / 8.05 * air;
       const squash = (1 - 0.105 * landing - 0.065 * dash + 0.042 * push);

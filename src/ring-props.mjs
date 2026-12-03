@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BOOST_SECONDS } from './energy.mjs';
-import { surfaceAt } from './world.mjs';
+import { surfaceAt, topAt } from './world.mjs';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const lit = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.18 });
@@ -160,6 +160,11 @@ export function makeChairView(scene) {
   const root = new THREE.Group();
   root.name = 'Wheelchair';
   scene.add(root);
+  const marker = new THREE.Mesh(new THREE.RingGeometry(0.81, 0.88, 48).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x6abcb0, transparent: true, opacity: 0.76, depthWrite: false }));
+  marker.name = 'Wheelchair pickup';
+  marker.visible = false;
+  root.add(marker);
   const frame = lit(0xacbab5),
     rubber = lit(0x263a3b),
     cloth = lit(0x24615e),
@@ -235,16 +240,28 @@ export function makeChairView(scene) {
       );
       line.rotation.x = -Math.PI / 2;
     }
-  const q = new THREE.Quaternion();
+  const q = new THREE.Quaternion(), normal = new THREE.Vector3();
   return {
     root,
-    update(chair, blend) {
+    update(chair, blend, canMount = false) {
       const b = chair.body;
       root.position.copy(b.previousPosition).lerp(b.position, blend);
       root.quaternion.copy(b.previousQuaternion).slerp(q.copy(b.quaternion), blend);
       for (const wheel of wheels) wheel.group.rotation.x = chair.roll * wheel.ratio;
       trails.visible = chair.ramming;
       trails.scale.z = 0.7 + chair.charge * 0.8;
+      const { x, y, z } = root.position;
+      const surface = !chair.rider && chair.grounded && surfaceAt(x, z, chair.surfaces);
+      marker.visible = Boolean(surface);
+      if (surface) {
+        // The chair turns with its wheels. Keep the marker on the terrain plane beneath it.
+        q.copy(root.quaternion).invert();
+        marker.position.set(0, topAt(surface, x, z) + 0.02 - y, 0).applyQuaternion(q);
+        marker.quaternion.setFromUnitVectors(UP, normal.set(-surface.slopeX, 1, -surface.slopeZ).normalize().applyQuaternion(q));
+        marker.material.color.setHex(canMount ? 0xc4ffeb : 0x6abcb0);
+        marker.material.opacity = canMount ? 1 : 0.76;
+        marker.scale.setScalar(canMount ? 1.08 : 1);
+      }
     },
   };
 }
